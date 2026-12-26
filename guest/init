@@ -1,0 +1,90 @@
+#!/bin/sh
+# The first program Linux starts. It prepares a tiny system, then either
+# opens a shell or does what the kernel command line asks for:
+#   vmm.exit      stop immediately (used to measure the boot time)
+#   vmm.check     check the machine, print the result and stop
+#   vmm.mem=MB    with vmm.check (and before it): the expected memory
+/bin/busybox mkdir -p /proc /sys /dev /tmp /root
+/bin/busybox --install -s /bin
+export PATH=/bin HOME=/root TERM=${TERM:-linux}
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs tmpfs /tmp
+hostname vmm
+echo "vmm guest: Linux $(uname -r) is running"
+
+# This VM has no power button: restarting is how it tells the hypervisor
+# that it is finished. The shell reads this file too, through ENV.
+cat >/tmp/commands <<'X'
+poweroff() { /bin/busybox reboot -f; }
+halt()     { /bin/busybox reboot -f; }
+reboot()   { /bin/busybox reboot -f; }
+X
+. /tmp/commands
+export ENV=/tmp/commands
+
+check() {
+    name=$1
+    shift
+    if "$@" >/dev/null 2>&1; then
+        echo "  [ ok ] $name"
+    else
+        echo "  [FAIL] $name"
+        failed=1
+    fi
+}
+# KVM offers a clock of its own. On CPUs whose built-in counter (TSC) never
+# changes speed, Linux prefers that one, because it is even faster to read.
+good_clock() {
+    clocks=/sys/devices/system/clocksource/clocksource0
+    grep -qw kvm-clock $clocks/available_clocksource &&
+        grep -qxE 'kvm-clock ?|tsc ?' $clocks/current_clocksource
+}
+timer_works() {
+    before=$(cut -d. -f1 /proc/uptime)
+    sleep 2
+    passed=$(( $(cut -d. -f1 /proc/uptime) - before ))
+    [ $passed -ge 2 ] && [ $passed -le 4 ]
+}
+memory_works() {
+    head -c 8000000 /dev/zero | tr '\0' 'x' >/tmp/data &&
+        cp /tmp/data /tmp/copy && cmp /tmp/data /tmp/copy &&
+        [ "$(wc -c </tmp/copy)" -eq 8000000 ]
+}
+programs_work() {
+    [ "$(seq 1000 | grep 7 | sort -r | head -1)" = 997 ]
+}
+memory_size() {
+    want=$1
+    have=$(awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
+    [ "$have" -le "$want" ] && [ "$have" -ge $((want * 80 / 100)) ]
+}
+
+megabytes=
+for word in $(cat /proc/cmdline); do
+    case $word in
+    vmm.mem=*)
+        megabytes=${word#vmm.mem=} ;;
+    vmm.exit)
+        poweroff ;;
+    vmm.check)
+        failed=0
+        check "Linux knows it is in a VM" grep -qw hypervisor /proc/cpuinfo
+        check "Linux uses a precise clock" good_clock
+        check "the serial port has an interrupt" grep -q ttyS0 /proc/interrupts
+        check "sleeping takes the right time" timer_works
+        check "memory keeps its content" memory_works
+        check "programs and pipes work" programs_work
+        [ -n "$megabytes" ] &&
+            check "it has $megabytes MB of memory" memory_size "$megabytes"
+        dmesg | grep -E 'BUG:|WARNING: CPU|Call Trace:|Oops' && failed=1
+        [ $failed -eq 0 ] && echo "vmm guest: all checks passed" \
+                          || echo "vmm guest: some checks FAILED"
+        poweroff ;;
+    esac
+done
+
+echo "Type 'exit' or 'poweroff' to stop the VM."
+setsid cttyhack sh
+poweroff

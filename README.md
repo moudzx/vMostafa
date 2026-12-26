@@ -6,8 +6,9 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** milestone 2 of 12. It boots its own 64-bit operating system,
-written from scratch, which checks 20 features of the virtual machine.
+**Status:** milestone 3 of 12. It boots two operating systems: unmodified
+Linux with an interactive shell, and a small 64-bit OS written from scratch
+to test the hypervisor.
 
 ## Requirements
 
@@ -28,8 +29,20 @@ then log out and in again.
 ```bash
 make            # build the hypervisor and the test OS
 make run        # boot the test OS and run its self-test
-make test       # run every test, which takes about a minute
+make guest      # build a Linux kernel for the VM (once, a few minutes)
+make linux      # boot Linux and open a shell in it
+make test       # run every test (needs "make guest" first)
 ```
+
+`make guest` needs a few more packages:
+
+```bash
+sudo apt install flex bison bc libelf-dev libssl-dev busybox-static
+```
+
+It downloads the kernel source from the Ubuntu package `linux-source-6.8.0`,
+so it works on Ubuntu 24.04 and systems based on it. For other systems, see
+the first lines of `guest/build.sh`.
 
 `make run` ends with:
 
@@ -45,12 +58,24 @@ selftest: 20 passed, 0 failed
 
 | Option | Meaning |
 |---|---|
-| `--kernel FILE` | Test OS image to boot |
+| `--kernel FILE` | Linux `bzImage` or test OS image to boot |
+| `--initrd FILE` | Initramfs for Linux |
 | `--mem SIZE` | Guest memory, from `16M` to `3G` (default `64M`) |
-| `--cmd TEXT` | The program to run, with its numbers |
+| `--cmd TEXT` | Test OS: the program to run. Linux: extra kernel options. |
 | `--timeout SECONDS` | Stop the guest after this time (default: never) |
 
-Exit codes: 0 the guest passed, 1 something failed, 2 wrong usage.
+Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
+
+### Linux
+
+```bash
+./vmm-run --kernel guest/out/bzImage --initrd guest/out/initramfs.cpio.gz \
+          --mem 256M --cmd quiet
+```
+
+Every key goes to the guest, including Ctrl-C. Type `exit` or `poweroff` to
+stop the VM, or press Ctrl-A and then X to stop it from outside. The guest has
+no disk yet, so everything in it is lost when it stops.
 
 ### Programs in the test OS
 
@@ -73,7 +98,9 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 
 - [Milestone 1: First breath](doc/m1-first-breath.md). It describes the
   version tagged `m1`, when all the code was in one file.
-- [Milestone 2: Custom OS](doc/m2-custom-os.md)
+- [Milestone 2: Custom OS](doc/m2-custom-os.md). It describes the version
+  tagged `m2`.
+- [Milestone 3: Boot Linux](doc/m3-boot-linux.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
   architecture, migration protocol and test plan. It describes the planned
@@ -86,7 +113,10 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `include/vmm_abi.h` | The contract between the hypervisor and the test OS |
 | `core/main.c` | Command line options |
 | `core/vm.c` | Creates the VM: memory, interrupt chips, timer, CPU |
-| `core/boot.c` | Loads the test OS and enters 64-bit mode |
+| `core/boot.c` | Loads a kernel and enters 64-bit mode |
+| `core/linux.c` | The Linux boot protocol |
+| `core/serial.c` | The serial port, with keyboard input |
+| `core/terminal.c` | Passes every key to the guest |
 | `core/vcpu.c` | The main loop: handles every VM exit |
 | `core/demo.c` | The 16-bit programs from milestone 1 |
 | `testos/boot.S` | First instructions and interrupt entry points |
@@ -97,4 +127,7 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `testos/main.c` | Startup and the other programs |
 | `testos/linker.ld` | Where each part of the OS goes in memory |
 | `testos/mkimage.c` | Build tool: adds the checksum to the image |
+| `guest/linux.config` | Options of the Linux kernel for the VM |
+| `guest/init` | The first program that Linux runs |
+| `guest/build.sh` | Builds that kernel and its tiny root system |
 | `tests/` | One test script for each milestone |

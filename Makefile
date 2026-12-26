@@ -16,11 +16,11 @@ TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/interrupts.c testos/memory.c testos/selftest.c \
                 testos/main.c)
 
-.PHONY: all run test clean
+.PHONY: all run linux guest test clean
 all: vmm-run build/testos.bin
 
 vmm-run: $(CORE_SRC) core/vm.h include/vmm_abi.h
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CORE_SRC) $(LDFLAGS)
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS)
 
 build:
 	mkdir -p build
@@ -45,9 +45,20 @@ build/testos.bin: build/testos.elf build/mkimage
 run: all
 	./vmm-run --kernel build/testos.bin --cmd selftest
 
+# Boot Linux and open a shell in it.
+linux: vmm-run
+	@test -f guest/out/bzImage || { echo "run 'make guest' first"; exit 1; }
+	./vmm-run --kernel guest/out/bzImage --mem 256M \
+	          --initrd guest/out/initramfs.cpio.gz
+
+# Build the Linux kernel and root system for the VM. See guest/build.sh.
+guest:
+	bash guest/build.sh
+
 test: all
 	bash tests/m1.sh
 	bash tests/m2.sh
+	bash tests/m3.sh
 
 clean:
 	rm -rf vmm-run build

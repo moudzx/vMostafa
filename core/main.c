@@ -22,13 +22,17 @@
 static int usage(const char *program)
 {
     fprintf(stderr,
-        "usage: %s --kernel FILE [--mem SIZE] [--cmd TEXT] [--timeout SECONDS]\n"
+        "usage: %s --kernel FILE [--initrd FILE] [--mem SIZE] [--cmd TEXT]\n"
+        "               [--timeout SECONDS]\n"
         "       %s [hello|invalid|outside|hang]\n"
         "\n"
-        "  --kernel FILE      test OS image to boot\n"
+        "  --kernel FILE      Linux bzImage or test OS image to boot\n"
+        "  --initrd FILE      initramfs for Linux\n"
         "  --mem SIZE         guest memory, such as 64M or 1G (default 64M)\n"
         "  --cmd TEXT         command line for the guest\n"
-        "  --timeout SECONDS  stop the guest after this time (default: never)\n",
+        "  --timeout SECONDS  stop the guest after this time (default: never)\n"
+        "\n"
+        "While Linux runs in a terminal, press Ctrl-A, then X, to stop it.\n",
         program, program);
     return 2;
 }
@@ -65,12 +69,13 @@ int main(int argc, char **argv)
 {
     static const struct option options[] = {
         { "kernel",  required_argument, NULL, 'k' },
+        { "initrd",  required_argument, NULL, 'i' },
         { "mem",     required_argument, NULL, 'm' },
         { "cmd",     required_argument, NULL, 'c' },
         { "timeout", required_argument, NULL, 't' },
         { NULL, 0, NULL, 0 },
     };
-    const char *kernel = NULL, *cmdline = "";
+    const char *kernel = NULL, *initrd = NULL, *cmdline = "";
     uint64_t ram_size = DEFAULT_MB * MB;
     unsigned long timeout = 0;
     bool kernel_options = false;
@@ -82,6 +87,9 @@ int main(int argc, char **argv)
         switch (option) {
         case 'k':
             kernel = optarg;
+            break;
+        case 'i':
+            initrd = optarg;
             break;
         case 'm':
             if (!parse_memory(optarg, &ram_size)) {
@@ -120,7 +128,7 @@ int main(int argc, char **argv)
     int result = vm_create(&vm, ram_size, demo != NULL);
     if (result == 0)
         result = demo ? demo_load(&vm, demo)
-                      : boot_test_os(&vm, kernel, cmdline);
+                      : boot_kernel(&vm, kernel, initrd, cmdline);
     if (result == 0)
         result = vcpu_run(&vm, (unsigned)timeout);
     vm_destroy(&vm);

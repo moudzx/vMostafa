@@ -18,6 +18,10 @@
 
 #define MAX_CPUID_ENTRIES     256
 
+#define MSR_MTRR_DEF_TYPE     0x2FF
+#define MTRR_ENABLE           (1u << 11)
+#define MTRR_WRITE_BACK       6u
+
 int error_errno(const char *what)
 {
     fprintf(stderr, "vmm-run: %s: %s\n", what, strerror(errno));
@@ -110,7 +114,56 @@ static int create_platform(struct vm *vm)
     return 0;
 }
 
-/* Tell the guest which CPU features it has: everything KVM supports. */
+/*
+ * KVM reports what this computer supports, including which of its many CPUs
+ * we happen to run on. Our VM has exactly one CPU, with number 0, so every
+ * value that describes the number of CPUs has to be corrected.
+ */
+static void fix_cpuid(struct vm *vm, struct kvm_cpuid2 *cpuid)
+{
+    bool deadline_timer = ioctl(vm->kvm_fd, KVM_CHECK_EXTENSION,
+                                KVM_CAP_TSC_DEADLINE_TIMER) > 0;
+
+    for (uint32_t i = 0; i < cpuid->nent; i++) {
+        struct kvm_cpuid_entry2 *e = &cpuid->entries[i];
+        switch (e->function) {
+        case 0x1:
+            e->ebx = (e->ebx & 0x0000FF00u) | (1u << 16);  /* CPU 0 of 1   */
+            e->edx &= ~(1u << 28);                /* no hyper-threading    */
+            e->ecx |= 1u << 31;                   /* "you are in a VM"     */
+            if (deadline_timer)
+                e->ecx |= 1u << 24;               /* precise timer         */
+            break;
+        case 0x4:                                 /* Intel: caches, cores  */
+            e->eax &= 0x00003FFFu;
+            break;
+        case 0x7:                                 /* no mix of core types  */
+            if (e->index == 0)
+                e->edx &= ~(1u << 15);
+            break;
+        case 0xA:                                 /* performance counters  */
+        case 0xB:                                 /* CPU numbering         */
+        case 0x1A:                                /* core type             */
+        case 0x1F:                                /* CPU numbering         */
+            e->eax = e->ebx = e->ecx = e->edx = 0;
+            break;
+        case 0x80000001:                          /* AMD: several cores    */
+            e->ecx &= ~((1u << 1) | (1u << 22));
+            break;
+        case 0x80000008:                          /* AMD: number of cores  */
+            e->ecx = 0;
+            break;
+        case 0x8000001D:                          /* AMD: shared caches    */
+            e->eax &= 0x00003FFFu;
+            break;
+        case 0x8000001E:                          /* AMD: CPU numbering    */
+            e->eax = e->ebx = e->ecx = 0;
+            break;
+        }
+    }
+}
+
+/* Tell the guest which CPU features it has. */
 static int set_cpuid(struct vm *vm)
 {
     size_t size = sizeof(struct kvm_cpuid2) +
@@ -123,8 +176,11 @@ static int set_cpuid(struct vm *vm)
     cpuid->nent = MAX_CPUID_ENTRIES;
     if (ioctl(vm->kvm_fd, KVM_GET_SUPPORTED_CPUID, cpuid) < 0)
         result = error_errno("KVM_GET_SUPPORTED_CPUID");
-    else if (ioctl(vm->vcpu_fd, KVM_SET_CPUID2, cpuid) < 0)
-        result = error_errno("KVM_SET_CPUID2");
+    if (result == 0) {
+        fix_cpuid(vm, cpuid);
+        if (ioctl(vm->vcpu_fd, KVM_SET_CPUID2, cpuid) < 0)
+            result = error_errno("KVM_SET_CPUID2");
+    }
     free(cpuid);
     return result;
 }
@@ -150,11 +206,27 @@ static int create_vcpu(struct vm *vm)
     return 0;
 }
 
+/* Normally firmware does this: say that all memory may be cached. */
+static int enable_caching(struct vm *vm)
+{
+    struct {
+        struct kvm_msrs header;
+        struct kvm_msr_entry entry;
+    } msrs = {
+        .header.nmsrs = 1,
+        .entry = { .index = MSR_MTRR_DEF_TYPE,
+                   .data = MTRR_ENABLE | MTRR_WRITE_BACK },
+    };
+    if (ioctl(vm->vcpu_fd, KVM_SET_MSRS, &msrs) != 1)
+        return error_msg("cannot set the memory type of the guest");
+    return 0;
+}
+
 int vm_create(struct vm *vm, uint64_t ram_size, bool is_demo)
 {
     memset(vm, 0, sizeof *vm);
     vm->kvm_fd = vm->vm_fd = vm->vcpu_fd = -1;
-    vm->is_demo = is_demo;
+    vm->guest = is_demo ? GUEST_DEMO : GUEST_TEST_OS;
 
     if (open_kvm(vm) < 0)
         return -1;
@@ -170,13 +242,14 @@ int vm_create(struct vm *vm, uint64_t ram_size, bool is_demo)
         return -1;
     if (create_vcpu(vm) < 0)
         return -1;
-    if (!is_demo && set_cpuid(vm) < 0)
+    if (!is_demo && (set_cpuid(vm) < 0 || enable_caching(vm) < 0))
         return -1;
-    return 0;
+    return serial_create(vm);
 }
 
 void vm_destroy(struct vm *vm)
 {
+    serial_destroy(vm);              /* first: its thread uses the rest */
     if (vm->run)
         munmap(vm->run, vm->run_size);
     if (vm->vcpu_fd >= 0)

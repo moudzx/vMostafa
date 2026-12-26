@@ -4,12 +4,16 @@
 #include "vmm_abi.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
+
+#define PORT_KEYBOARD   0x64     /* keyboard controller: command, status */
+#define KEYBOARD_RESET  0xFE     /* command: restart the computer         */
 
 enum action { KEEP_RUNNING, GUEST_PASSED, GUEST_FAILED };
 
@@ -56,44 +60,51 @@ void vcpu_dump(struct vm *vm)
         s.gdt.base, s.gdt.limit, s.idt.base, s.idt.limit);
 }
 
-/* ---- Timeout ------------------------------------------------------------- */
+/* ---- Stopping the guest from outside ------------------------------------- */
 
-static struct kvm_run *volatile alarm_run;
+static struct kvm_run *volatile active_run;
+static pthread_t                active_thread;
 static volatile sig_atomic_t    timed_out;
+static volatile sig_atomic_t    stop_requested;
 
 /*
- * The signal makes KVM_RUN return. Setting immediate_exit as well covers
- * the case where the signal arrives just before KVM_RUN is called.
+ * A signal makes KVM_RUN return. Setting immediate_exit as well covers the
+ * case where the signal arrives just before KVM_RUN is called.
  */
-static void on_alarm(int sig)
+static void on_signal(int sig)
 {
-    (void)sig;
-    timed_out = 1;
-    if (alarm_run)
-        alarm_run->immediate_exit = 1;
+    if (sig == SIGALRM)
+        timed_out = 1;
+    else
+        stop_requested = 1;
+    if (active_run)
+        active_run->immediate_exit = 1;
 }
 
-static int start_timeout(struct vm *vm, unsigned seconds)
+/* May be called from any thread while the guest runs. */
+void vcpu_request_stop(void)
 {
+    pthread_kill(active_thread, SIGUSR1);
+}
+
+static int install_signals(struct vm *vm, unsigned timeout_seconds)
+{
+    static const int signals[] = { SIGALRM, SIGUSR1, SIGINT, SIGTERM, SIGHUP };
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_alarm;        /* no SA_RESTART: we want EINTR */
+    sa.sa_handler = on_signal;       /* no SA_RESTART: we want EINTR */
     sigemptyset(&sa.sa_mask);
-    alarm_run = vm->run;
-    if (sigaction(SIGALRM, &sa, NULL) < 0)
-        return error_errno("sigaction");
-    alarm(seconds);                  /* 0 means no timeout */
+
+    active_run = vm->run;
+    active_thread = pthread_self();
+    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; i++)
+        if (sigaction(signals[i], &sa, NULL) < 0)
+            return error_errno("sigaction");
+    alarm(timeout_seconds);          /* 0 means no timeout */
     return 0;
 }
 
 /* ---- Hypercalls ---------------------------------------------------------- */
-
-static int print_text(const void *data, size_t size)
-{
-    if (fwrite(data, 1, size, stdout) != size || fflush(stdout) != 0)
-        return error_errno("cannot write the guest's output");
-    return 0;
-}
 
 static enum action handle_hypercall(struct vm *vm, uint32_t address)
 {
@@ -128,7 +139,7 @@ static enum action handle_hypercall(struct vm *vm, uint32_t address)
             result = HC_ERR_BAD_ARGUMENT;
         else if (!text)
             result = HC_ERR_BAD_ADDRESS;
-        else if (print_text(text, length) < 0)
+        else if (serial_print(text, length) < 0)
             return GUEST_FAILED;
         else
             result = (int64_t)length;
@@ -149,7 +160,7 @@ static enum action handle_hypercall(struct vm *vm, uint32_t address)
 
 static enum action handle_result(struct vm *vm, uint8_t code)
 {
-    if (vm->is_demo) {               /* demos only report exceptions */
+    if (vm->guest == GUEST_DEMO) {   /* demos only report exceptions */
         demo_report_exception(vm);
         vcpu_dump(vm);
         return GUEST_FAILED;
@@ -163,6 +174,42 @@ static enum action handle_result(struct vm *vm, uint8_t code)
     return GUEST_FAILED;
 }
 
+static enum action handle_serial(struct vm *vm, unsigned reg, uint8_t *data,
+                                 size_t size, uint32_t count, bool out)
+{
+    if (size != 1) {                 /* the chip knows only single bytes */
+        if (!out)
+            memset(data, 0xFF, size * count);
+        return KEEP_RUNNING;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (!out)
+            data[i] = serial_read(vm, reg);
+        else if (serial_write(vm, reg, data[i]) < 0)
+            return GUEST_FAILED;
+    }
+    return KEEP_RUNNING;
+}
+
+/*
+ * Linux looks for devices that a normal PC has. On a real machine, an empty
+ * address answers with all bits set, and writes to it are lost.
+ */
+static enum action handle_linux_port(unsigned port, uint8_t *data,
+                                     size_t bytes, bool out)
+{
+    if (port == PORT_KEYBOARD) {
+        if (out && data[0] == KEYBOARD_RESET)
+            return GUEST_PASSED;     /* how Linux restarts the computer */
+        if (!out)
+            memset(data, 0, bytes);  /* "ready for a command" */
+        return KEEP_RUNNING;
+    }
+    if (!out)
+        memset(data, 0xFF, bytes);
+    return KEEP_RUNNING;
+}
+
 static enum action handle_io(struct vm *vm)
 {
     struct kvm_run *run = vm->run;
@@ -171,15 +218,11 @@ static enum action handle_io(struct vm *vm)
     unsigned port = run->io.port;
     bool out = run->io.direction == KVM_EXIT_IO_OUT;
 
-    if (port == PORT_SERIAL && out)
-        return print_text(data, bytes) < 0 ? GUEST_FAILED : KEEP_RUNNING;
-
-    /* Other serial registers: always "ready to send", nothing received. */
-    if (port > PORT_SERIAL && port < PORT_SERIAL + 8) {
-        if (!out)
-            memset(data, port == PORT_SERIAL + 5 ? 0x60 : 0, bytes);
-        return KEEP_RUNNING;
-    }
+    if (port >= PORT_SERIAL && port < PORT_SERIAL + 8)
+        return handle_serial(vm, port - PORT_SERIAL, data, run->io.size,
+                             run->io.count, out);
+    if (vm->guest == GUEST_LINUX)
+        return handle_linux_port(port, data, bytes, out);
 
     if (port == PORT_RESULT && out && bytes == 1)
         return handle_result(vm, data[0]);
@@ -209,6 +252,11 @@ static enum action handle_exit(struct vm *vm)
         return GUEST_PASSED;
 
     case KVM_EXIT_MMIO:
+        if (vm->guest == GUEST_LINUX) {      /* an empty address, as above */
+            if (!run->mmio.is_write)
+                memset(run->mmio.data, 0xFF, sizeof run->mmio.data);
+            return KEEP_RUNNING;
+        }
         error_msg("the guest tried to %s address 0x%llx, outside its memory",
                   run->mmio.is_write ? "write to" : "read from",
                   run->mmio.phys_addr);
@@ -239,14 +287,24 @@ int vcpu_run(struct vm *vm, unsigned timeout_seconds)
 {
     enum action action = KEEP_RUNNING;
 
-    if (start_timeout(vm, timeout_seconds) < 0)
+    if (install_signals(vm, timeout_seconds) < 0)
         return -1;
+    if (vm->guest == GUEST_LINUX &&
+        (terminal_enter_raw() < 0 || serial_start_input(vm) < 0)) {
+        terminal_restore();
+        return -1;
+    }
 
     while (action == KEEP_RUNNING) {
         if (ioctl(vm->vcpu_fd, KVM_RUN, 0) == 0) {
             vm->exits++;
             action = handle_exit(vm);
+        } else if (errno == EINTR && stop_requested) {
+            terminal_restore();
+            error_msg("stopped on request");
+            action = GUEST_FAILED;
         } else if (errno == EINTR && timed_out) {
+            terminal_restore();
             error_msg("the guest did not finish within %u seconds",
                       timeout_seconds);
             vcpu_dump(vm);
@@ -259,7 +317,8 @@ int vcpu_run(struct vm *vm, unsigned timeout_seconds)
     }
 
     alarm(0);
-    alarm_run = NULL;
+    active_run = NULL;
+    terminal_restore();
     fprintf(stderr, "vmm-run: %s after %lu VM exits\n",
             action == GUEST_PASSED ? "guest finished" : "guest stopped",
             vm->exits);

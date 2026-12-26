@@ -1,10 +1,11 @@
-/* Loading our test OS and starting it directly in 64-bit mode. */
+/* Loading a kernel and starting it directly in 64-bit mode. */
 #define _GNU_SOURCE
 #include "vm.h"
 #include "vmm_abi.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -31,23 +32,65 @@
 #define SEL_CODE      0x10
 #define SEL_DATA      0x18
 
-/* ---- The image file ------------------------------------------------------ */
+#define MAX_KERNEL    (256ull * 1024 * 1024)
 
-static int read_all(int fd, void *buffer, size_t size)
+/* ---- Files --------------------------------------------------------------- */
+
+/*
+ * Read a whole file into new memory, which the caller frees. "what" names it
+ * in error messages. Files smaller than min or larger than max are refused.
+ */
+int boot_read_file(const char *what, const char *path, size_t min, size_t max,
+                   uint8_t **data, size_t *size)
 {
-    uint8_t *p = buffer;
-    while (size > 0) {
-        ssize_t n = read(fd, p, size);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n < 0)
-            return error_errno("cannot read the kernel");
-        if (n == 0)
-            return error_msg("the kernel file ended too early");
-        p += n;
-        size -= (size_t)n;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return error_msg("cannot open the %s %s: %s", what, path,
+                         strerror(errno));
+
+    int result = -1;
+    uint8_t *buffer = NULL;
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        error_errno("fstat");
+    } else if (!S_ISREG(st.st_mode)) {
+        error_msg("the %s is not a regular file: %s", what, path);
+    } else if ((uint64_t)st.st_size < min || (uint64_t)st.st_size > max) {
+        error_msg("the %s file has an impossible size: %lld bytes", what,
+                  (long long)st.st_size);
+    } else if (!(buffer = malloc((size_t)st.st_size))) {
+        error_errno("malloc");
+    } else {
+        size_t done = 0, total = (size_t)st.st_size;
+        while (done < total) {
+            ssize_t n = read(fd, buffer + done, total - done);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            done += (size_t)n;
+        }
+        if (done == total) {
+            *data = buffer;
+            *size = total;
+            buffer = NULL;
+            result = 0;
+        } else {
+            error_msg("cannot read all of the %s %s", what, path);
+        }
     }
-    return 0;
+    free(buffer);
+    close(fd);
+    return result;
+}
+
+/* ---- The test OS --------------------------------------------------------- */
+
+static bool is_test_os(const uint8_t *image, size_t size)
+{
+    return size >= sizeof(struct vmm_image_header) &&
+           memcmp(image + offsetof(struct vmm_image_header, magic),
+                  VMM_IMAGE_MAGIC, 8) == 0;
 }
 
 /* Check everything in the header before trusting any of it. */
@@ -56,8 +99,6 @@ static int check_image(struct vm *vm, const uint8_t *image, size_t size)
     struct vmm_image_header header;
     memcpy(&header, image, sizeof header);
 
-    if (memcmp(header.magic, VMM_IMAGE_MAGIC, sizeof header.magic) != 0)
-        return error_msg("this kernel file is not a test OS image");
     if (header.version != VMM_IMAGE_VERSION)
         return error_msg("unsupported kernel image version %u", header.version);
     if (header.file_size != size)
@@ -71,47 +112,21 @@ static int check_image(struct vm *vm, const uint8_t *image, size_t size)
     if (crc != expected)
         return error_msg("damaged kernel: wrong checksum");
 
-    if (header.memory_end < GUEST_KERNEL_ADDR + size ||
+    if (size > GUEST_KERNEL_LIMIT - GUEST_KERNEL_ADDR ||
+        header.memory_end < GUEST_KERNEL_ADDR + size ||
         header.memory_end > GUEST_KERNEL_LIMIT ||
         header.memory_end > vm->ram_size)
         return error_msg("the kernel does not fit in guest memory");
     return 0;
 }
 
-static int load_image(struct vm *vm, const char *path)
+static int load_test_os(struct vm *vm, const uint8_t *image, size_t size,
+                        const char *cmdline)
 {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) {
-        error_errno("cannot open the kernel");
-        return error_msg("  kernel file: %s", path);
-    }
+    if (check_image(vm, image, size) < 0)
+        return -1;
+    memcpy(vm->ram + GUEST_KERNEL_ADDR, image, size);
 
-    int result = -1;
-    struct stat st;
-    if (fstat(fd, &st) < 0) {
-        error_errno("cannot inspect the kernel");
-    } else if (!S_ISREG(st.st_mode)) {
-        error_msg("the kernel is not a regular file: %s", path);
-    } else if (st.st_size < (off_t)sizeof(struct vmm_image_header) ||
-               st.st_size > (off_t)(GUEST_KERNEL_LIMIT - GUEST_KERNEL_ADDR)) {
-        error_msg("the kernel file has an impossible size: %lld bytes",
-                  (long long)st.st_size);
-    } else {
-        size_t size = (size_t)st.st_size;
-        uint8_t *target = vm_guest_ptr(vm, GUEST_KERNEL_ADDR, size);
-        if (!target)
-            error_msg("the kernel does not fit in guest memory");
-        else if (read_all(fd, target, size) == 0)
-            result = check_image(vm, target, size);
-    }
-    close(fd);
-    return result;
-}
-
-/* ---- What the kernel finds in memory when it starts ---------------------- */
-
-static int write_boot_data(struct vm *vm, const char *cmdline)
-{
     size_t length = strlen(cmdline) + 1;
     if (length > GUEST_CMDLINE_MAX)
         return error_msg("the command line is longer than %u characters",
@@ -124,7 +139,13 @@ static int write_boot_data(struct vm *vm, const char *cmdline)
         .cmdline  = GUEST_CMDLINE_ADDR,
     };
     memcpy(vm->ram + GUEST_BOOT_ADDR, &info, sizeof info);
+    return 0;
+}
 
+/* ---- 64-bit mode --------------------------------------------------------- */
+
+static void write_gdt(struct vm *vm)
+{
     static const uint64_t gdt[] = {
         0,
         0,
@@ -132,7 +153,6 @@ static int write_boot_data(struct vm *vm, const char *cmdline)
         0x00CF93000000FFFFull,       /* 0x18: data        */
     };
     memcpy(vm->ram + GUEST_GDT_ADDR, gdt, sizeof gdt);
-    return 0;
 }
 
 /*
@@ -157,7 +177,7 @@ static void write_page_tables(struct vm *vm)
     }
 }
 
-static int set_registers(struct vm *vm)
+static int set_registers(struct vm *vm, uint64_t entry)
 {
     struct kvm_sregs sregs;
     if (ioctl(vm->vcpu_fd, KVM_GET_SREGS, &sregs) < 0)
@@ -189,7 +209,7 @@ static int set_registers(struct vm *vm)
         return error_errno("KVM_SET_SREGS");
 
     const struct kvm_regs regs = {
-        .rip    = GUEST_KERNEL_ADDR,
+        .rip    = entry,
         .rsp    = GUEST_STACK_TOP,
         .rsi    = GUEST_BOOT_ADDR,
         .rflags = 0x2,               /* interrupts off */
@@ -199,10 +219,34 @@ static int set_registers(struct vm *vm)
     return 0;
 }
 
-int boot_test_os(struct vm *vm, const char *path, const char *cmdline)
+/* ---- Entry point --------------------------------------------------------- */
+
+int boot_kernel(struct vm *vm, const char *kernel, const char *initrd,
+                const char *cmdline)
 {
-    if (load_image(vm, path) < 0 || write_boot_data(vm, cmdline) < 0)
+    uint8_t *image;
+    size_t size;
+    if (boot_read_file("kernel", kernel, 1, MAX_KERNEL, &image, &size) < 0)
         return -1;
+
+    int result;
+    uint64_t entry = GUEST_KERNEL_ADDR;
+    if (is_test_os(image, size)) {
+        vm->guest = GUEST_TEST_OS;
+        result = initrd ? error_msg("the test OS kernel takes no --initrd")
+                        : load_test_os(vm, image, size, cmdline);
+    } else if (linux_is_kernel(image, size)) {
+        vm->guest = GUEST_LINUX;
+        result = linux_load(vm, image, size, initrd, cmdline, &entry);
+    } else {
+        result = error_msg("this kernel file is neither a test OS image nor "
+                           "a Linux bzImage: %s", kernel);
+    }
+    free(image);
+    if (result < 0)
+        return -1;
+
+    write_gdt(vm);
     write_page_tables(vm);
-    return set_registers(vm);
+    return set_registers(vm, entry);
 }

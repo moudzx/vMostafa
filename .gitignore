@@ -1,2 +1,4 @@
 vmm-run
 build/
+guest/out/
+guest/work/
