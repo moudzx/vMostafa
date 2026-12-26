@@ -93,8 +93,14 @@ Run them with `make test`.
 | Wrong usage | Refused with exit code 2 |
 | 100 runs in a row | All succeed |
 
-All of them passed on real KVM inside an emulated AMD machine. Results on
-physical hardware will be added here.
+All six checks passed on:
+
+| Machine | CPU | Virtualization | Date |
+|---|---|---|---|
+| Laptop | 13th Gen Intel Core i7-13620H | VT-x | 26 December 2026 |
+| Emulated machine (QEMU) | AMD EPYC model | AMD-V | 26 December 2026 |
+
+It has not been tested on a physical AMD CPU.
 
 ## Limits
 
