@@ -1,4 +1,5 @@
-vmm-run
+/vmm
+/vmm-run
 build/
 guest/out/
 guest/work/

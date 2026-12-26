@@ -54,6 +54,7 @@ struct disk {
     bool            thread_running;
     pthread_cond_t  idle;                /* no request is running    */
     unsigned        running;
+    uint64_t        read_bytes, written_bytes;     /* by the guest   */
     struct request  requests[VIRTIO_QUEUE_SIZE];   /* by chain.head  */
 };
 
@@ -64,6 +65,10 @@ static void finish(struct disk *d, struct request *r, uint8_t status)
     uint32_t written = 1;
     if (r->type != VIRTIO_BLK_T_OUT && status == VIRTIO_BLK_S_OK)
         written += r->bytes;
+    if (status == VIRTIO_BLK_S_OK && r->type == VIRTIO_BLK_T_IN)
+        d->read_bytes += r->bytes;
+    if (status == VIRTIO_BLK_S_OK && r->type == VIRTIO_BLK_T_OUT)
+        d->written_bytes += r->bytes;
     *r->status = status;
     r->busy = false;
     virtio_give(&d->dev, &d->dev.queues[0], r->chain.head, written);
@@ -143,28 +148,6 @@ static void start_io(struct disk *d, struct request *r)
     d->running++;
 }
 
-/* Remove "size" bytes from the front of a list of pieces. */
-static bool take_front(struct iovec **iov, unsigned *count, void *target,
-                       size_t size)
-{
-    uint8_t *out = target;
-    while (size > 0) {
-        if (*count == 0)
-            return false;
-        size_t n = (*iov)->iov_len < size ? (*iov)->iov_len : size;
-        memcpy(out, (*iov)->iov_base, n);
-        out += n;
-        size -= n;
-        (*iov)->iov_base = (uint8_t *)(*iov)->iov_base + n;
-        (*iov)->iov_len -= n;
-        if ((*iov)->iov_len == 0) {
-            (*iov)++;
-            (*count)--;
-        }
-    }
-    return true;
-}
-
 /*
  * A disk request is a header, the data, and one byte for the result. The
  * standard allows any split into pieces, so nothing is assumed about them.
@@ -178,7 +161,7 @@ static void start_request(struct disk *d, struct request *r)
 
     while (outs > 0 && out[outs - 1].iov_len == 0)
         outs--;
-    if (outs == 0 || !take_front(&in, &ins, &header, sizeof header)) {
+    if (outs == 0 || !virtio_copy_front(&in, &ins, &header, sizeof header)) {
         r->busy = false;
         virtio_broken(&d->dev, "a disk request has no header or no result");
         return;
@@ -475,6 +458,24 @@ failed:
 struct virtio_device *disk_device(struct disk *d)
 {
     return &d->dev;
+}
+
+/* Is no request waiting for the image file? */
+bool disk_is_idle(struct disk *d)
+{
+    pthread_mutex_lock(&d->dev.lock);
+    bool idle = d->running == 0;
+    pthread_mutex_unlock(&d->dev.lock);
+    return idle;
+}
+
+void disk_count_bytes(struct disk *d, uint64_t *read_bytes,
+                      uint64_t *written_bytes)
+{
+    pthread_mutex_lock(&d->dev.lock);
+    *read_bytes = d->read_bytes;
+    *written_bytes = d->written_bytes;
+    pthread_mutex_unlock(&d->dev.lock);
 }
 
 void disk_destroy(struct disk *d)

@@ -2,7 +2,7 @@ CC      ?= gcc
 OBJCOPY ?= objcopy
 CFLAGS  ?= -O2 -g
 
-HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude
+HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore
 GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
                -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
                -mgeneral-regs-only -fcf-protection=none \
@@ -11,16 +11,23 @@ GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
 GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
                -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
-CORE_SRC   := $(wildcard core/*.c)
+CORE_SRC   := $(wildcard core/*.c) common/json.c
+CLI_SRC    := $(wildcard cli/*.c) common/json.c
+HEADERS    := $(wildcard core/*.h cli/*.h common/*.h) include/vmm_abi.h
 TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
-                testos/interrupts.c testos/memory.c testos/disk.c \
-                testos/disktest.c testos/selftest.c testos/main.c)
+                testos/interrupts.c testos/memory.c testos/virtio.c \
+                testos/disk.c testos/net.c testos/disktest.c \
+                testos/nettest.c testos/abuse.c testos/selftest.c \
+                testos/main.c)
 
-.PHONY: all run linux guest test fuzz clean
-all: vmm-run build/testos.bin
+.PHONY: all run linux guest test fuzz install uninstall clean
+all: vmm-run vmm build/testos.bin
 
-vmm-run: $(CORE_SRC) $(wildcard core/*.h) include/vmm_abi.h
+vmm-run: $(CORE_SRC) $(HEADERS)
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS)
+
+vmm: $(CLI_SRC) $(HEADERS)
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CLI_SRC) $(LDFLAGS)
 
 build:
 	mkdir -p build
@@ -61,20 +68,39 @@ disk.img:
 guest:
 	bash guest/build.sh
 
-test: all
+test: all build/netcheck
 	bash tests/m1.sh
 	bash tests/m2.sh
 	bash tests/m3.sh
 	bash tests/m4.sh
+	bash tests/m5.sh
+
+# A small program that runs in the VM and on the host, to test the network.
+build/netcheck: tests/netcheck.c | build
+	$(CC) $(HOST_FLAGS) -O2 -static -pthread -o $@ $<
 
 # The hypervisor with checks for memory errors, attacked for some minutes.
 MINUTES ?= 60
-build/vmm-run-checked: $(CORE_SRC) $(wildcard core/*.h) include/vmm_abi.h | build
+build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
 	      -fno-sanitize-recover=all -pthread -o $@ $(CORE_SRC)
 
-fuzz: build/testos.bin build/vmm-run-checked
+fuzz: all build/vmm-run-checked
 	bash tests/fuzz.sh $(MINUTES)
 
+# Afterwards, "vmm" works in every folder. Needs sudo for /usr/local.
+PREFIX ?= /usr/local
+install:
+	@test -x vmm && test -x vmm-run && test -f guest/out/bzImage || \
+		{ echo "run 'make' and 'make guest' first"; exit 1; }
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/vmm
+	install -m 755 vmm vmm-run $(DESTDIR)$(PREFIX)/bin
+	install -m 644 guest/out/bzImage guest/out/initramfs.cpio.gz \
+		$(DESTDIR)$(PREFIX)/lib/vmm
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/vmm $(DESTDIR)$(PREFIX)/bin/vmm-run
+	rm -rf $(DESTDIR)$(PREFIX)/lib/vmm
+
 clean:
-	rm -rf vmm-run build
+	rm -rf vmm-run vmm build

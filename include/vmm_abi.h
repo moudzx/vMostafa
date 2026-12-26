@@ -21,8 +21,8 @@
 /* Virtio devices: each has one page of registers and one interrupt line. */
 #define VIRTIO_ADDR         0xD0000000u
 #define VIRTIO_STEP         0x1000u
-#define VIRTIO_MOST         4u
-#define VIRTIO_IRQS         { 5, 6, 7, 9 }
+#define VIRTIO_MOST         5u
+#define VIRTIO_IRQS         { 5, 6, 7, 9, 10 }
 
 /* ---- I/O ports ---------------------------------------------------------- */
 

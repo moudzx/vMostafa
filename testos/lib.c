@@ -52,6 +52,21 @@ bool text_equal(const char *a, const char *b)
     return *a == *b;
 }
 
+static uint64_t random_state = 1;
+
+void random_seed(uint64_t seed)
+{
+    random_state = seed * 0x9E3779B97F4A7C15ull | 1;
+}
+
+uint64_t random(void)
+{
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 7;
+    random_state ^= random_state << 17;
+    return random_state;
+}
+
 uint64_t pattern(uint64_t page, uint64_t version, uint64_t position)
 {
     uint64_t x = page * 0x9E3779B97F4A7C15ull ^ version * 0xC2B2AE3D27D4EB4Full

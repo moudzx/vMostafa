@@ -17,8 +17,11 @@ enum guest_type {
 
 struct serial;
 struct disk;
+struct net;
+struct virtio_device;
 
-#define MAX_DISKS 4
+#define MAX_DISKS   4
+#define MAX_DEVICES 5             /* four disks and a network card          */
 
 struct vm {
     int             kvm_fd;      /* /dev/kvm                               */
@@ -31,6 +34,9 @@ struct vm {
     struct serial  *serial;      /* the serial port, COM1                  */
     struct disk    *disks[MAX_DISKS];
     unsigned        disk_count;
+    struct net     *net;         /* the network card, or NULL              */
+    struct virtio_device *devices[MAX_DEVICES];     /* all of them, in the */
+    unsigned        device_count;                   /* order of addresses  */
     enum guest_type guest;
     unsigned long   exits;       /* VM exits handled by this process       */
 };
@@ -39,6 +45,7 @@ struct vm {
 int   vm_create(struct vm *vm, uint64_t ram_size, bool is_demo);
 void  vm_destroy(struct vm *vm);
 int   vm_add_disk(struct vm *vm, const char *path, bool read_only);
+int   vm_add_net(struct vm *vm, const char *tap, const uint8_t mac[6]);
 unsigned vm_device_irq(unsigned index);
 void *vm_guest_ptr(struct vm *vm, uint64_t address, uint64_t length);
 
@@ -65,6 +72,8 @@ int   serial_write(struct vm *vm, unsigned reg, uint8_t value);
 uint8_t serial_read(struct vm *vm, unsigned reg);
 int   serial_start_input(struct vm *vm);
 int   serial_print(const void *data, size_t size);
+size_t serial_input(struct vm *vm, const uint8_t *data, size_t size);
+bool  serial_send_sysrq(struct vm *vm, char key);
 
 /* terminal.c: pass every key to the guest while it runs */
 int   terminal_enter_raw(void);
@@ -72,8 +81,15 @@ bool  terminal_is_raw(void);
 void  terminal_restore(void);
 
 /* vcpu.c: run the guest. Returns 0 if the guest passed, -1 if not. */
+int   vcpu_prepare(struct vm *vm, unsigned cpu_percent);
 int   vcpu_run(struct vm *vm, unsigned timeout_seconds);
-void  vcpu_request_stop(void);   /* safe from any thread */
+/* These are safe from any thread, after vcpu_prepare. */
+void  vcpu_request_stop(void);
+bool  vcpu_was_stopped(void);
+void  vcpu_pause(void);          /* returns when the guest has stopped */
+void  vcpu_resume(void);
+bool  vcpu_is_paused(void);
+uint64_t vcpu_time_ns(void);     /* CPU time that the guest used       */
 void  vcpu_dump(struct vm *vm);
 
 /* vm.c: error messages. Both return -1, so callers can return them. */

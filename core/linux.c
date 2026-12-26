@@ -196,7 +196,7 @@ static int write_cmdline(struct vm *vm, const char *extra,
         limit = header->cmdline_size + 1ull;
 
     int length = snprintf(target, limit, "%s", base_cmdline);
-    for (unsigned i = 0; i < vm->disk_count && (size_t)length < limit; i++)
+    for (unsigned i = 0; i < vm->device_count && (size_t)length < limit; i++)
         length += snprintf(target + length, limit - (size_t)length,
                            " virtio_mmio.device=4K@0x%x:%u",
                            VIRTIO_ADDR + i * VIRTIO_STEP, vm_device_irq(i));

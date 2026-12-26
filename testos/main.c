@@ -144,10 +144,30 @@ static void run_io_verify(void)
 static void run_ring_abuse(void)
 {
     need_disk();
-    ring_abuse(arg_or(0, 1), arg_or(1, 100));
+    disk_abuse(arg_or(0, 1), arg_or(1, 100));
+}
+
+static void need_net(uint64_t host_number)
+{
+    if (!net_init(devices, (uint8_t)host_number))
+        panic("there is no working network card: start vmm-run with --net");
+}
+
+/* net_check [COUNT] [HOST_NUMBER]: we are 10.77.0.HOST_NUMBER. */
+static void run_net_check(void)
+{
+    need_net(arg_or(1, 11));
+    net_check(arg_or(0, 1000));
+}
+static void run_net_abuse(void)
+{
+    need_net(arg_or(2, 11));
+    net_abuse(arg_or(0, 1), arg_or(1, 100));
 }
 
 static const struct { const char *name; void (*run)(void); } programs[] = {
+    { "net_check",     run_net_check  },
+    { "net_abuse",     run_net_abuse  },
     { "io_basic",      run_io_basic   },
     { "io_verify",     run_io_verify  },
     { "io_log",        run_io_log     },

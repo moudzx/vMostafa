@@ -6,9 +6,9 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** milestone 4 of 12. It boots two operating systems: unmodified
-Linux with an interactive shell and a disk, and a small 64-bit OS written from
-scratch to test the hypervisor.
+**Status:** milestone 5 of 12. It runs several VMs in the background, with
+disks and a network. They boot unmodified Linux, or a small 64-bit OS written
+from scratch to test the hypervisor.
 
 ## Requirements
 
@@ -32,8 +32,11 @@ make run        # boot the test OS and run its self-test
 make guest      # build a Linux kernel for the VM (once, a few minutes)
 make linux      # boot Linux and open a shell in it
 make test       # run every test (needs "make guest" first)
-make fuzz MINUTES=10   # attack the virtual disk, with memory checks on
+make fuzz MINUTES=10   # attack the virtual devices, with memory checks on
+sudo make install      # optional: use "vmm" in every folder
 ```
+
+The network needs the programs `ip` and `iptables`, which most systems have.
 
 `make guest` needs a few more packages:
 
@@ -51,7 +54,50 @@ the first lines of `guest/build.sh`.
 selftest: 20 passed, 0 failed
 ```
 
-## Usage
+## Virtual machines
+
+```bash
+sudo ./vmm network up            # once after each start of the computer
+./vmm run --name web             # create a VM and start it
+./vmm list                       # show all VMs
+./vmm console web                # leave it with Ctrl-A, then D
+./vmm stop web                   # save its disks and turn it off
+```
+
+| Command | Purpose |
+|---|---|
+| `vmm run --name NAME [OPTIONS]` | Create a VM and start it |
+| `vmm start NAME` | Start a VM that has stopped |
+| `vmm list [--json]` | Show all VMs |
+| `vmm show NAME [--json]` | Show one VM in detail |
+| `vmm console NAME` | Open its text console |
+| `vmm log NAME` | Print what it wrote to its console |
+| `vmm pause NAME`, `vmm resume NAME` | Freeze a VM and continue it |
+| `vmm stop NAME [--force]` | Turn it off |
+| `vmm delete NAME [--yes] [--disks]` | Forget it. Disk images are kept, unless `--disks` is given. |
+| `vmm network up`, `down` or `status` | Prepare the network. `up` and `down` need `sudo`. |
+
+| Option of `run` | Meaning |
+|---|---|
+| `--image FILE` | Disk image that Linux starts from |
+| `--disk FILE[,ro]` | Another disk image. `,ro` makes it read-only. |
+| `--kernel FILE`, `--initrd FILE` | Your own kernel and initramfs |
+| `--mem SIZE` | Memory (default `256M`) |
+| `--cpu PERCENT` | Most CPU time of one core, 1 to 100 |
+| `--no-net` | No network card |
+| `--cmd TEXT` | Extra text for the kernel's command line |
+| `--console` | Open the console after the start |
+
+Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found, 4 refused because
+it would not be safe.
+
+VMs reach each other, your computer and the internet. Other computers cannot
+connect to them.
+
+## One VM in the terminal
+
+`vmm-run` is the hypervisor itself. `vmm` starts one for each VM, but it also
+works alone.
 
 ```bash
 ./vmm-run --kernel build/testos.bin --mem 64M --cmd "counter 10 500"
@@ -64,6 +110,8 @@ selftest: 20 passed, 0 failed
 | `--disk FILE[,ro]` | Raw disk image, up to 4 times. `,ro` makes it read-only. |
 | `--mem SIZE` | Guest memory, from `16M` to `3G` (default `64M`) |
 | `--cmd TEXT` | Test OS: the program to run. Linux: extra kernel options. |
+| `--net TAP,MAC` | Network card, connected to a TAP device |
+| `--cpu PERCENT` | Most CPU time of one core (default 100) |
 | `--timeout SECONDS` | Stop the guest after this time (default: never) |
 
 Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
@@ -95,6 +143,8 @@ and files there are kept when the VM stops. Everything else is lost. With
 | `io_replay RUN COUNT` | Checks the blocks that `io_log` saved |
 | `io_speed [SECONDS]` | Measures random 4 KB reads and writes |
 | `ring_abuse [SEED] [ROUNDS]` | Attacks the disk with broken requests |
+| `net_check [COUNT]` | Pings the host with packets of all sizes |
+| `net_abuse [SEED] [ROUNDS]` | Attacks the network card |
 | `crash_opcode` | Runs an invalid instruction |
 | `crash_page` | Writes to an address that is not mapped |
 | `crash_stack` | Overflows the stack |
@@ -114,7 +164,9 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
   tagged `m2`.
 - [Milestone 3: Boot Linux](doc/m3-boot-linux.md). It describes the version
   tagged `m3`.
-- [Milestone 4: Virtual disk](doc/m4-virtual-disk.md)
+- [Milestone 4: Virtual disk](doc/m4-virtual-disk.md). It describes the
+  version tagged `m4`.
+- [Milestone 5: Network and command line](doc/m5-network-and-commands.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
   architecture, migration protocol and test plan. It describes the planned
@@ -125,6 +177,8 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | Path | Content |
 |---|---|
 | `include/vmm_abi.h` | The contract between the hypervisor and the test OS |
+| `cli/` | The `vmm` command |
+| `common/` | Code for both programs |
 | `core/main.c` | Command line options |
 | `core/vm.c` | Creates the VM: memory, interrupt chips, timer, CPU |
 | `core/boot.c` | Loads a kernel and enters 64-bit mode |
@@ -133,6 +187,8 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `core/terminal.c` | Passes every key to the guest |
 | `core/virtio.c` | Registers and queues of virtio devices |
 | `core/disk.c` | The virtual disk |
+| `core/net.c` | The virtual network card |
+| `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |
 | `core/demo.c` | The 16-bit programs from milestone 1 |
@@ -140,7 +196,9 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `testos/interrupts.c` | Exceptions, interrupts and the timer |
 | `testos/memory.c` | Page allocation and page tables |
 | `testos/disk.c` | The disk driver |
-| `testos/disktest.c` | Programs that check the disk |
+| `testos/net.c` | The network driver |
+| `testos/disktest.c`, `testos/nettest.c` | Programs that check the devices |
+| `testos/abuse.c` | Hostile drivers |
 | `testos/lib.c` | Text output, memory helpers and hypercalls |
 | `testos/selftest.c` | The 20 checks |
 | `testos/main.c` | Startup and the other programs |

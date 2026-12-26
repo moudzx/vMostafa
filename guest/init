@@ -4,6 +4,7 @@
 #   vmm.exit      stop immediately (used to measure the boot time)
 #   vmm.check     check the machine, print the result and stop
 #   vmm.run=FILE  run a script, for example from the disk, and stop
+#   vmm.name=TEXT the name of this VM
 #   vmm.mem=MB    with vmm.check (and before it): the expected memory
 /bin/busybox mkdir -p /proc /sys /dev /tmp /root
 /bin/busybox --install -s /bin
@@ -12,7 +13,18 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mount -t tmpfs tmpfs /tmp
-hostname vmm
+name=vmm
+for word in $(cat /proc/cmdline); do
+    case $word in vmm.name=*) name=${word#vmm.name=} ;; esac
+done
+hostname "$name"
+mkdir -p /etc
+echo "127.0.0.1 localhost $name" >/etc/hosts
+if [ -e /proc/net/dev ]; then
+    ip link set lo up
+    # The kernel set the address already, and noted the name server here.
+    [ -e /proc/net/pnp ] && grep nameserver /proc/net/pnp >/etc/resolv.conf
+fi
 echo "vmm guest: Linux $(uname -r) is running"
 
 # This VM has no power button: restarting is how it tells the hypervisor

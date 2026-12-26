@@ -1,25 +1,57 @@
 #!/bin/bash
-# Attack the virtual disk with a hostile driver. Usage: fuzz.sh MINUTES [SEED]
+# Attack the virtual disk and the virtual network card with hostile drivers,
+# both at the same time. Usage: fuzz.sh MINUTES [SEED]
 # Run it with: make fuzz MINUTES=60
 cd "$(dirname "$0")/.." || exit 1
+PATH=$PATH:/usr/sbin:/sbin
 
 minutes=${1:-60}
 seed=${2:-$RANDOM}
-disk=$(mktemp) || exit 1
-trap 'rm -f "$disk" "$disk.out"' EXIT
-truncate -s 8M "$disk"
+run="./build/vmm-run-checked --kernel build/testos.bin --timeout 120"
 
-end=$((SECONDS + minutes * 60))
-runs=0
-while [ $SECONDS -lt $end ]; do
-    if ! ./build/vmm-run-checked --kernel build/testos.bin --timeout 120 \
-        --disk "$disk" --cmd "ring_abuse $seed 500" >"$disk.out" 2>&1; then
-        echo "FAIL  the hypervisor or the disk failed with seed $seed"
-        echo "      repeat it with: bash tests/fuzz.sh 1 $seed"
-        tail -n 40 "$disk.out"
-        exit 1
-    fi
-    runs=$((runs + 1))
-    seed=$((seed + 1))
-done
-echo "PASS  $((runs * 500)) attacks in $minutes minutes, no memory error"
+# attack NAME COMMAND [OPTIONS...]: until the time is over
+attack() {
+    local name=$1 command=$2 runs=0 end=$((SECONDS + minutes * 60)) out
+    shift 2
+    out=$(mktemp) || return 1
+    while [ $SECONDS -lt $end ]; do
+        if ! $run "$@" --cmd "$command $seed 500" >"$out" 2>&1; then
+            echo "FAIL  $name: the hypervisor or the device failed with seed $seed"
+            echo "      repeat it with: bash tests/fuzz.sh 1 $seed"
+            tail -n 40 "$out"
+            rm -f "$out"
+            return 1
+        fi
+        runs=$((runs + 1))
+        seed=$((seed + 1))
+    done
+    rm -f "$out"
+    echo "PASS  $name: $((runs * 500)) attacks in $minutes minutes, no memory error"
+}
+
+# This script starts itself again in a separate network, see below.
+if [ "${VMM_FUZZ_NET:-}" = 1 ]; then
+    mount -t tmpfs none /run && ip link set lo up &&
+        ./vmm network up >/dev/null || exit 1
+    attack network net_abuse --net vmm-tap1,02:76:6d:00:00:0b
+    exit
+fi
+
+if unshare -rnm sh -c 'ip link add x type bridge' 2>/dev/null; then
+    own="unshare -rnm"
+elif [ "$(id -u)" -eq 0 ]; then
+    own="unshare -nm"
+else
+    echo "Attacking the network card needs root rights on this system."
+    sudo -v || exit 1
+    own="sudo unshare -nm"
+fi
+disk=$(mktemp) || exit 1
+trap 'rm -f "$disk"' EXIT
+truncate -s 8M "$disk"
+failed=0
+$own env VMM_FUZZ_NET=1 "PATH=$PATH" bash "$0" "$minutes" "$seed" &
+network=$!
+attack disk ring_abuse --disk "$disk" || failed=1
+wait "$network" || failed=1
+exit "$failed"

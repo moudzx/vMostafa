@@ -6,16 +6,6 @@
 #define BLOCK_SECTORS (BLOCK / SECTOR)
 #define MOST_BLOCKS   16u                  /* in one request: 64 KB */
 
-static uint64_t random_state = 1;
-
-static uint64_t random(void)
-{
-    random_state ^= random_state << 13;
-    random_state ^= random_state >> 7;
-    random_state ^= random_state << 17;
-    return random_state;
-}
-
 static void need_writable_disk(uint64_t sectors)
 {
     if (disk_sectors() < sectors)
@@ -120,7 +110,7 @@ void io_verify(uint64_t area_mb, uint64_t total_mb, uint64_t seed)
 {
     uint64_t blocks = area_mb * 256;
     need_writable_disk(blocks * BLOCK_SECTORS);
-    random_state = seed * 2 + 1;
+    random_seed(seed);
 
     uint32_t *version = pages_alloc_contiguous(blocks * 4 / PAGE_SIZE + 1);
     uint8_t *busy = pages_alloc_contiguous(blocks / PAGE_SIZE + 1);
@@ -285,168 +275,4 @@ void io_speed(uint64_t seconds)
               count * 1000000000 / (uint64_t)(now - start), kinds[k].name,
               errors);
     }
-}
-
-/* ---- ring_abuse [SEED] [ROUNDS]: a hostile driver ------------------------- */
-
-/*
- * Break every rule of virtio at random. The hypervisor must survive, must not
- * touch anything outside guest memory, and must work again after a reset.
- *
- * The device may write wherever a request points, so valid-looking addresses
- * only point into the last 2 MB of RAM, which nothing else uses. Whatever
- * runs over its end leaves guest memory, and must be refused.
- */
-#define PLAYGROUND HUGE_PAGE
-
-static uint64_t strange_address(void)
-{
-    uint64_t base = memory_size() - PLAYGROUND;
-    switch (random() % 10) {
-    case 0:  return memory_size() - random() % 64;
-    case 1:  return memory_size() + random() % 4096;
-    case 2:  return ~0ull - random() % 4096;
-    case 3:  return random() | 1ull << 63;
-    case 4:  return VIRTIO_ADDR + random() % 512;
-    default: return base + random() % PLAYGROUND;
-    }
-}
-
-static uint32_t strange_number(void)
-{
-    switch (random() % 6) {
-    case 0:  return 0;
-    case 1:  return (uint32_t)random();
-    case 2:  return 0xFFFFFFFFu - (uint32_t)(random() % 8);
-    case 3:  return 1u << random() % 32;
-    default: return (uint32_t)(random() % 600);
-    }
-}
-
-static volatile uint32_t *disk_register(unsigned offset)
-{
-    return (volatile uint32_t *)(uintptr_t)(VIRTIO_ADDR + offset);
-}
-
-static void abuse_registers(void)
-{
-    static const uint16_t safe[] = {       /* all but the queue addresses */
-        0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x020, 0x024, 0x030, 0x034,
-        0x038, 0x044, 0x050, 0x060, 0x064, 0x070, 0x0AC, 0x0B0, 0x0FC, 0x100,
-        0x104, 0x10C, 0x114, 0x1F0, 0x800, 0xFFC,
-    };
-    for (unsigned i = 0; i < 12; i++) {
-        unsigned offset = safe[random() % (sizeof safe / sizeof safe[0])];
-        uintptr_t address = VIRTIO_ADDR + offset;
-        switch (random() % 6) {            /* also in wrong sizes */
-        case 0: (void)*(volatile uint8_t *)(address + random() % 3); break;
-        case 1: (void)*(volatile uint16_t *)(address + random() % 2); break;
-        case 2: *(volatile uint8_t *)address = (uint8_t)random(); break;
-        case 3: (void)*(volatile uint32_t *)address; break;
-        default: *(volatile uint32_t *)address = strange_number(); break;
-        }
-    }
-}
-
-/* Build a queue in the playground, with a mix of sense and nonsense. */
-static void abuse_queue(void)
-{
-    uint8_t *base = (uint8_t *)(memory_size() - PLAYGROUND);
-    unsigned size = 1u << random() % 9;
-    uint64_t desc = (uintptr_t)base + (random() % 64) * 16;
-    uint64_t avail = (uintptr_t)base + 8192 + (random() % 64) * 2;
-    uint64_t used = (uintptr_t)base + 16384 + (random() % 64) * 4;
-
-    struct { uint64_t address; uint32_t length; uint16_t flags, next; } *d =
-        (void *)desc;
-    for (unsigned i = 0; i < size; i++) {
-        d[i].address = strange_address();
-        d[i].length = random() % 3 ? (uint32_t)(random() % 5000)
-                                   : strange_number();
-        d[i].flags = (uint16_t)(random() % 8 ? random() % 4 : random());
-        d[i].next = (uint16_t)(random() % 8 ? random() % size : random());
-    }
-    /* Often make the start of a request correct, to get deeper. */
-    struct { uint32_t type, reserved; uint64_t sector; } *header =
-        (void *)(base + 32768);
-    header->type = random() % 4 ? (uint32_t)(random() % 10) : strange_number();
-    header->sector = random() % 4 ? random() % disk_sectors() : random();
-    if (size >= 4 && random() % 3) {
-        for (unsigned i = 0; i < 3; i++) {
-            d[i].next = (uint16_t)(i + 1);
-            d[i].flags = 1;
-        }
-        d[0].address = (uintptr_t)header;
-        d[0].length = 16;
-        d[1].address = (uintptr_t)base + 65536 + random() % 4096;
-        d[1].length = (uint32_t)(random() % 9) * 512;
-        d[1].flags = (uint16_t)(random() % 2 ? 3 : 1);
-        d[2].address = random() % 4 ? (uintptr_t)base + 40000
-                                    : strange_address();
-        d[2].length = random() % 4 ? 1 : strange_number();
-        d[2].flags = 2;
-    }
-    uint16_t *a = (uint16_t *)avail;
-    for (unsigned i = 0; i < size; i++)
-        a[2 + i] = (uint16_t)(random() % 4 ? random() % (size < 4 ? size : 4)
-                                           : random());
-    a[0] = (uint16_t)(random() % 2);
-    a[1] = (uint16_t)(random() % 4 ? random() % (size + 1) : random());
-
-    if (random() % 8 == 0)
-        desc = strange_address();
-    if (random() % 8 == 0)
-        avail = strange_address();
-    if (random() % 8 == 0)
-        used = strange_address();
-    disk_start();                          /* a clean start, then ours */
-    *disk_register(0x030) = 0;
-    *disk_register(0x044) = 0;
-    *disk_register(0x038) = random() % 8 ? size : strange_number();
-    *disk_register(0x080) = (uint32_t)desc;
-    *disk_register(0x084) = (uint32_t)(desc >> 32);
-    *disk_register(0x090) = (uint32_t)avail;
-    *disk_register(0x094) = (uint32_t)(avail >> 32);
-    *disk_register(0x0A0) = (uint32_t)used;
-    *disk_register(0x0A4) = (uint32_t)(used >> 32);
-    *disk_register(0x044) = 1;
-    *disk_register(0x050) = 0;
-
-    /* Change things while the device is reading them. */
-    for (unsigned i = 0; i < 200; i++) {
-        unsigned n = (unsigned)(random() % size);
-        ((volatile uint32_t *)&d[n].length)[0] = strange_number();
-        ((volatile uint64_t *)&d[n].address)[0] = strange_address();
-        if (i % 50 == 0) {
-            a[1]++;
-            *disk_register(0x050) = 0;
-        }
-    }
-}
-
-void ring_abuse(uint64_t seed, uint64_t rounds)
-{
-    need_writable_disk(64);
-    random_state = seed * 0x9E3779B97F4A7C15ull | 1;
-    uint64_t *data = page_alloc(), *copy = page_alloc();
-
-    for (uint64_t round = 1; round <= rounds; round++) {
-        if (random() % 2)
-            abuse_registers();
-        abuse_queue();
-        if (random() % 2)
-            abuse_registers();
-
-        /* Now behave: the disk must work as if nothing had happened. */
-        fill(data, round, seed);
-        memset(copy, 0, BLOCK);
-        if (!disk_start() ||
-            disk_do(DISK_WRITE, 8, data, BLOCK, 1) != 0 ||
-            disk_do(DISK_READ, 8, copy, BLOCK, 1) != 0 ||
-            memcmp(data, copy, BLOCK) != 0) {
-            print("ring_abuse: the disk is broken after round %lu\n", round);
-            finish(RESULT_FAIL);
-        }
-    }
-    print("ring_abuse: survived %lu rounds with seed %lu\n", rounds, seed);
 }

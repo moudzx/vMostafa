@@ -1,0 +1,85 @@
+/*
+ * vmm: creates and controls virtual machines. Each VM is one vmm-run process
+ * in the background. There is no central service that could fail.
+ */
+#include "cli.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const struct {
+    const char *name;
+    int (*run)(int argc, char **argv);
+    const char *arguments, *help;
+} commands[] = {
+    { "run", command_run, "--name NAME [OPTIONS]",
+      "Create a VM and start it" },
+    { "start", command_start, "NAME", "Start a VM that has stopped" },
+    { "list", command_list, "[--json]", "Show all VMs" },
+    { "show", command_show, "NAME [--json]", "Show one VM in detail" },
+    { "console", command_console, "NAME", "Open the text console of a VM" },
+    { "log", command_log, "NAME", "Print what the VM wrote to its console" },
+    { "pause", command_pause, "NAME", "Freeze a VM" },
+    { "resume", command_resume, "NAME", "Continue a frozen VM" },
+    { "stop", command_stop, "NAME [--force]",
+      "Save the disks of a VM and turn it off" },
+    { "delete", command_delete, "NAME [--yes] [--disks]",
+      "Forget a VM. Its disk images are kept, unless --disks is given" },
+    { "network", command_network, "up|down|status",
+      "Prepare the network for VMs. up and down need sudo" },
+};
+#define COMMANDS (sizeof commands / sizeof commands[0])
+
+static void print_help(FILE *f)
+{
+    fputs("usage: vmm COMMAND\n\n", f);
+    for (size_t i = 0; i < COMMANDS; i++) {
+        char left[64];
+        snprintf(left, sizeof left, "%s %s", commands[i].name,
+                 commands[i].arguments);
+        fprintf(f, "  %-31s %s\n", left, commands[i].help);
+    }
+    fputs("\n"
+        "Options of run:\n"
+        "  --image FILE       disk image that Linux starts from\n"
+        "  --disk FILE[,ro]   another disk image. ro: read-only\n"
+        "  --kernel FILE      Linux kernel (default: the supplied one)\n"
+        "  --initrd FILE      initramfs (default: the supplied one, unless\n"
+        "                     --image or --kernel is given)\n"
+        "  --mem SIZE         memory, such as 512M or 2G (default 256M)\n"
+        "  --cpu PERCENT      most CPU time of one core (default 100)\n"
+        "  --no-net           no network card\n"
+        "  --cmd TEXT         extra text for the kernel's command line\n"
+        "  --console          open the console after the start\n"
+        "\n"
+        "Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found,\n"
+        "            4 refused, because it would not be safe\n", f);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        print_help(stderr);
+        return EXIT_USAGE;
+    }
+    if (strcmp(argv[1], "help") == 0 || strcmp(argv[1], "--help") == 0 ||
+        strcmp(argv[1], "-h") == 0) {
+        print_help(stdout);
+        return EXIT_OK;
+    }
+    for (size_t i = 0; i < COMMANDS; i++) {
+        if (strcmp(argv[1], commands[i].name) != 0)
+            continue;
+        if (argc == 3 && strcmp(argv[2], "--help") == 0) {
+            printf("usage: vmm %s %s\n\n%s.\n", commands[i].name,
+                   commands[i].arguments, commands[i].help);
+            return EXIT_OK;
+        }
+        int code = commands[i].run(argc - 1, argv + 1);
+        if (code == EXIT_USAGE)
+            fprintf(stderr, "usage: vmm %s %s\n", commands[i].name,
+                    commands[i].arguments);
+        return code;
+    }
+    return fail(EXIT_USAGE, "there is no command '%s'. Try: vmm help", argv[1]);
+}

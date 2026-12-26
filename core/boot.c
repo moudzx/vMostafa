@@ -137,7 +137,7 @@ static int load_test_os(struct vm *vm, const uint8_t *image, size_t size,
         .magic    = VMM_BOOT_MAGIC,
         .ram_size = vm->ram_size,
         .cmdline  = GUEST_CMDLINE_ADDR,
-        .devices  = vm->disk_count,
+        .devices  = vm->device_count,
     };
     memcpy(vm->ram + GUEST_BOOT_ADDR, &info, sizeof info);
     return 0;

@@ -3,6 +3,7 @@
  *
  * Exit code: 0 the guest passed, 1 something failed, 2 wrong usage
  */
+#include "control.h"
 #include "vm.h"
 
 #include <errno.h>
@@ -11,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MB                (1024ull * 1024)
 #define DEFAULT_MB        64
@@ -23,15 +25,20 @@ static int usage(const char *program)
 {
     fprintf(stderr,
         "usage: %s --kernel FILE [--initrd FILE] [--disk FILE[,ro]]...\n"
-        "               [--mem SIZE] [--cmd TEXT] [--timeout SECONDS]\n"
+        "               [--net TAP,MAC] [--mem SIZE] [--cpu PERCENT]\n"
+        "               [--cmd TEXT] [--timeout SECONDS]\n"
+        "               [--control FOLDER [--ready-fd NUMBER]]\n"
         "       %s [hello|invalid|outside|hang]\n"
         "\n"
         "  --kernel FILE      Linux bzImage or test OS image to boot\n"
         "  --initrd FILE      initramfs for Linux\n"
         "  --disk FILE[,ro]   disk image, up to four. ro: read-only\n"
+        "  --net TAP,MAC      network card, such as tap0,02:00:00:00:00:01\n"
         "  --mem SIZE         guest memory, such as 64M or 1G (default 64M)\n"
+        "  --cpu PERCENT      most CPU time of one core, 1 to 100 (default 100)\n"
         "  --cmd TEXT         command line for the guest\n"
         "  --timeout SECONDS  stop the guest after this time (default: never)\n"
+        "  --control FOLDER   run in the background, controlled by 'vmm'\n"
         "\n"
         "While Linux runs in a terminal, press Ctrl-A, then X, to stop it.\n",
         program, program);
@@ -76,12 +83,34 @@ static int add_disk(struct vm *vm, char *text)
     return vm_add_disk(vm, text, read_only);
 }
 
+/* "TAP,MAC", such as "tap0,02:00:00:00:00:01" */
+static bool parse_net(char *text, uint8_t mac[6])
+{
+    char *comma = strchr(text, ',');
+    if (!comma || comma == text)
+        return false;
+    *comma = '\0';
+    unsigned byte[6];
+    int length = 0;
+    if (sscanf(comma + 1, "%2x:%2x:%2x:%2x:%2x:%2x%n", &byte[0], &byte[1],
+               &byte[2], &byte[3], &byte[4], &byte[5], &length) != 6 ||
+        comma[1 + length] != '\0' || length != 17)
+        return false;
+    for (unsigned i = 0; i < 6; i++)
+        mac[i] = (uint8_t)byte[i];
+    return (mac[0] & 1) == 0;            /* not a group of receivers */
+}
+
 int main(int argc, char **argv)
 {
     static const struct option options[] = {
         { "kernel",  required_argument, NULL, 'k' },
         { "initrd",  required_argument, NULL, 'i' },
         { "disk",    required_argument, NULL, 'd' },
+        { "net",     required_argument, NULL, 'n' },
+        { "cpu",     required_argument, NULL, 'p' },
+        { "control", required_argument, NULL, 'o' },
+        { "ready-fd", required_argument, NULL, 'r' },
         { "mem",     required_argument, NULL, 'm' },
         { "cmd",     required_argument, NULL, 'c' },
         { "timeout", required_argument, NULL, 't' },
@@ -89,7 +118,10 @@ int main(int argc, char **argv)
     };
     const char *kernel = NULL, *initrd = NULL, *cmdline = "";
     uint64_t ram_size = DEFAULT_MB * MB;
-    unsigned long timeout = 0;
+    unsigned long timeout = 0, cpu = 100, ready_fd = 0;
+    char *net = NULL;
+    const char *folder = NULL;
+    uint8_t mac[6];
     bool kernel_options = false;
     char *disks[MAX_DISKS];
     unsigned disk_count = 0;
@@ -111,6 +143,27 @@ int main(int argc, char **argv)
                 return 2;
             }
             disks[disk_count++] = optarg;
+            break;
+        case 'n':
+            net = optarg;
+            if (!parse_net(net, mac)) {
+                error_msg("--net needs an interface and an address, such as "
+                          "tap0,02:00:00:00:00:01");
+                return 2;
+            }
+            break;
+        case 'p':
+            if (!parse_number(optarg, 1, 100, &end, &cpu) || *end) {
+                error_msg("--cpu needs a whole number from 1 to 100");
+                return 2;
+            }
+            break;
+        case 'o':
+            folder = optarg;
+            break;
+        case 'r':
+            if (!parse_number(optarg, 3, 1000, &end, &ready_fd) || *end)
+                return usage(argv[0]);
             break;
         case 'm':
             if (!parse_memory(optarg, &ram_size)) {
@@ -146,14 +199,34 @@ int main(int argc, char **argv)
     }
 
     struct vm vm;
-    int result = vm_create(&vm, ram_size, demo != NULL);
+    int result = folder ? control_open(folder) : 0;
+    if (result < 0) {
+        control_destroy();
+        return 1;
+    }
+    result = vm_create(&vm, ram_size, demo != NULL);
     for (unsigned i = 0; i < disk_count && result == 0; i++)
         result = add_disk(&vm, disks[i]);
+    if (result == 0 && net)
+        result = vm_add_net(&vm, net, mac);
     if (result == 0)
         result = demo ? demo_load(&vm, demo)
                       : boot_kernel(&vm, kernel, initrd, cmdline);
     if (result == 0)
+        result = vcpu_prepare(&vm, (unsigned)cpu);
+    if (result == 0 && folder)
+        result = control_start(&vm);
+    if (result == 0) {
+        /* Whoever started us can stop waiting now. */
+        if (ready_fd) {
+            if (write((int)ready_fd, "1", 1) != 1)
+                error_errno("cannot report that the VM is ready");
+            close((int)ready_fd);
+        }
         result = vcpu_run(&vm, (unsigned)timeout);
+    }
+    control_finish(result);
     vm_destroy(&vm);
+    control_destroy();
     return result == 0 ? 0 : 1;
 }

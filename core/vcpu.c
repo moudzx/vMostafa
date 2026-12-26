@@ -1,16 +1,19 @@
 /* Running the guest and handling every VM exit. */
 #define _GNU_SOURCE
 #include "vm.h"
-#include "disk.h"
+#include "control.h"
 #include "virtio.h"
 #include "vmm_abi.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -62,12 +65,17 @@ void vcpu_dump(struct vm *vm)
         s.gdt.base, s.gdt.limit, s.idt.base, s.idt.limit);
 }
 
-/* ---- Stopping the guest from outside ------------------------------------- */
+/* ---- Interrupting the guest from outside --------------------------------- */
 
 static struct kvm_run *volatile active_run;
 static pthread_t                active_thread;
-static volatile sig_atomic_t    timed_out;
-static volatile sig_atomic_t    stop_requested;
+static int                      wake_fd = -1;    /* ends our own waiting */
+
+static volatile sig_atomic_t    timed_out, stop_requested;
+static bool                     pause_requested;  /* these two are atomic */
+static bool                     paused;
+static pthread_mutex_t          pause_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t           pause_changed = PTHREAD_COND_INITIALIZER;
 
 /*
  * A signal makes KVM_RUN return. Setting immediate_exit as well covers the
@@ -75,35 +83,187 @@ static volatile sig_atomic_t    stop_requested;
  */
 static void on_signal(int sig)
 {
+    int saved = errno;
     if (sig == SIGALRM)
         timed_out = 1;
-    else
+    else if (sig != SIGUSR1 && sig != SIGUSR2)
         stop_requested = 1;
     if (active_run)
         active_run->immediate_exit = 1;
+    uint64_t one = 1;
+    if (write(wake_fd, &one, sizeof one) < 0) {
+        /* It is already full, so the thread will wake up anyway. */
+    }
+    errno = saved;
 }
 
-/* May be called from any thread while the guest runs. */
 void vcpu_request_stop(void)
 {
+    stop_requested = 1;
     pthread_kill(active_thread, SIGUSR1);
 }
 
-static int install_signals(struct vm *vm, unsigned timeout_seconds)
+bool vcpu_was_stopped(void)
 {
-    static const int signals[] = { SIGALRM, SIGUSR1, SIGINT, SIGTERM, SIGHUP };
+    return stop_requested;
+}
+
+void vcpu_pause(void)
+{
+    __atomic_store_n(&pause_requested, true, __ATOMIC_SEQ_CST);
+    pthread_kill(active_thread, SIGUSR1);
+    pthread_mutex_lock(&pause_lock);
+    while (!paused && active_run && !stop_requested)
+        pthread_cond_wait(&pause_changed, &pause_lock);
+    pthread_mutex_unlock(&pause_lock);
+}
+
+void vcpu_resume(void)
+{
+    __atomic_store_n(&pause_requested, false, __ATOMIC_SEQ_CST);
+    pthread_kill(active_thread, SIGUSR1);
+}
+
+bool vcpu_is_paused(void)
+{
+    return __atomic_load_n(&pause_requested, __ATOMIC_SEQ_CST);
+}
+
+static void set_paused(bool value)
+{
+    pthread_mutex_lock(&pause_lock);
+    paused = value;
+    pthread_cond_broadcast(&pause_changed);
+    pthread_mutex_unlock(&pause_lock);
+}
+
+/* Sleep until a signal arrives, or until the time is over (-1: never). */
+static void wait_for_signal(int milliseconds)
+{
+    struct pollfd wake = { .fd = wake_fd, .events = POLLIN };
+    eventfd_t count;
+    if (poll(&wake, 1, milliseconds) > 0)
+        eventfd_read(wake_fd, &count);
+}
+
+static void wait_while_paused(struct vm *vm)
+{
+    set_paused(true);
+    while (vcpu_is_paused() && !stop_requested && !timed_out)
+        wait_for_signal(-1);
+    set_paused(false);
+    /* Tell Linux not to be surprised about the lost time. Not every guest
+     * uses the KVM clock, so this may fail. */
+    ioctl(vm->vcpu_fd, KVM_KVMCLOCK_CTRL, 0);
+}
+
+/* ---- Limiting CPU time --------------------------------------------------- */
+
+/*
+ * Time is divided into periods. In each one, the guest may run for its share
+ * and then has to wait for the next. A timer that counts only the CPU time
+ * of this thread interrupts the guest when its share is used up. If it comes
+ * a little late, the next period gets that much less.
+ */
+#define PERIOD_NS 50000000ll
+
+static struct {
+    int64_t share;                       /* CPU time per period, 0: no limit */
+    int64_t left;                        /* of this period, may be negative  */
+    int64_t used;                        /* CPU time when we last looked     */
+    int64_t period_end;
+    timer_t timer;
+} limit;
+static clockid_t cpu_clock;              /* CPU time of the vCPU thread      */
+
+static int64_t read_clock(clockid_t clock)
+{
+    struct timespec t = { 0, 0 };
+    clock_gettime(clock, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+uint64_t vcpu_time_ns(void)
+{
+    return (uint64_t)read_clock(cpu_clock);
+}
+
+static int limit_create(unsigned percent)
+{
+    if (percent == 0 || percent >= 100)
+        return 0;
+    struct sigevent event;
+    memset(&event, 0, sizeof event);
+    event.sigev_notify = SIGEV_THREAD_ID;
+    event.sigev_signo = SIGUSR2;
+    event._sigev_un._tid = (pid_t)syscall(SYS_gettid);
+    if (timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &limit.timer) < 0)
+        return error_errno("timer_create");
+    limit.share = limit.left = PERIOD_NS * percent / 100;
+    return 0;
+}
+
+static void limit_update(void)
+{
+    int64_t used = read_clock(CLOCK_THREAD_CPUTIME_ID);
+    int64_t now = read_clock(CLOCK_MONOTONIC);
+    limit.left -= used - limit.used;
+    limit.used = used;
+    if (now >= limit.period_end) {
+        int64_t periods = (now - limit.period_end) / PERIOD_NS + 1;
+        limit.period_end += periods * PERIOD_NS;
+        limit.left += periods * limit.share;
+        if (limit.left > limit.share)    /* unused time is not saved up */
+            limit.left = limit.share;
+    }
+}
+
+/* Called after each signal: wait if the share is used up. */
+static void limit_apply(void)
+{
+    if (limit.share == 0)
+        return;
+    limit_update();
+    while (limit.left <= 0 && !stop_requested && !timed_out &&
+           !vcpu_is_paused()) {
+        int64_t rest = limit.period_end - read_clock(CLOCK_MONOTONIC);
+        if (rest > 0)
+            wait_for_signal((int)(rest / 1000000) + 1);
+        limit_update();
+    }
+    int64_t left = limit.left > 0 ? limit.left : 1;
+    struct itimerspec when = { .it_value = { 0, left } };
+    if (timer_settime(limit.timer, 0, &when, NULL) < 0)
+        error_errno("timer_settime");
+}
+
+/* ---- Preparing ----------------------------------------------------------- */
+
+/* Afterwards, other threads may control the guest. */
+int vcpu_prepare(struct vm *vm, unsigned cpu_percent)
+{
+    static const int signals[] = { SIGALRM, SIGUSR1, SIGUSR2, SIGINT, SIGTERM,
+                                   SIGHUP };
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_signal;       /* no SA_RESTART: we want EINTR */
+    sa.sa_handler = on_signal;           /* no SA_RESTART: we want EINTR */
     sigemptyset(&sa.sa_mask);
 
+    wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (wake_fd < 0)
+        return error_errno("eventfd");
     active_run = vm->run;
     active_thread = pthread_self();
+    int error = pthread_getcpuclockid(active_thread, &cpu_clock);
+    if (error) {
+        errno = error;
+        return error_errno("pthread_getcpuclockid");
+    }
     for (size_t i = 0; i < sizeof signals / sizeof signals[0]; i++)
         if (sigaction(signals[i], &sa, NULL) < 0)
             return error_errno("sigaction");
-    alarm(timeout_seconds);          /* 0 means no timeout */
-    return 0;
+    signal(SIGPIPE, SIG_IGN);            /* a closed console is no problem */
+    return limit_create(cpu_percent);
 }
 
 /* ---- Hypercalls ---------------------------------------------------------- */
@@ -248,9 +408,9 @@ static bool handle_device(struct vm *vm, uint64_t address, uint8_t *data,
     if (address < VIRTIO_ADDR)
         return false;
     uint64_t index = (address - VIRTIO_ADDR) / VIRTIO_STEP;
-    if (index >= vm->disk_count)
+    if (index >= vm->device_count)
         return false;
-    virtio_access(disk_device(vm->disks[index]), address % VIRTIO_STEP, data,
+    virtio_access(vm->devices[index], address % VIRTIO_STEP, data,
                   size, is_write);
     return true;
 }
@@ -307,37 +467,55 @@ int vcpu_run(struct vm *vm, unsigned timeout_seconds)
 {
     enum action action = KEEP_RUNNING;
 
-    if (install_signals(vm, timeout_seconds) < 0)
-        return -1;
-    if (vm->guest == GUEST_LINUX &&
+    alarm(timeout_seconds);              /* 0 means no timeout */
+    if (vm->guest == GUEST_LINUX && !control_is_active() &&
         (terminal_enter_raw() < 0 || serial_start_input(vm) < 0)) {
         terminal_restore();
         return -1;
     }
+    limit.period_end = read_clock(CLOCK_MONOTONIC);
+    limit.used = read_clock(CLOCK_THREAD_CPUTIME_ID);
+    limit_apply();
 
     while (action == KEEP_RUNNING) {
         if (ioctl(vm->vcpu_fd, KVM_RUN, 0) == 0) {
             vm->exits++;
             action = handle_exit(vm);
-        } else if (errno == EINTR && stop_requested) {
+            continue;
+        }
+        if (errno == EAGAIN)
+            continue;
+        if (errno != EINTR) {
+            error_errno("KVM_RUN");
+            vcpu_dump(vm);
+            action = GUEST_FAILED;
+            break;
+        }
+        /* First clear this, then look. A signal that arrives in between
+         * sets it again, so nothing is missed. */
+        vm->run->immediate_exit = 0;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (vcpu_is_paused())
+            wait_while_paused(vm);
+        limit_apply();
+        if (stop_requested) {
             terminal_restore();
             error_msg("stopped on request");
             action = GUEST_FAILED;
-        } else if (errno == EINTR && timed_out) {
+        } else if (timed_out) {
             terminal_restore();
             error_msg("the guest did not finish within %u seconds",
                       timeout_seconds);
-            vcpu_dump(vm);
-            action = GUEST_FAILED;
-        } else if (errno != EINTR && errno != EAGAIN) {
-            error_errno("KVM_RUN");
             vcpu_dump(vm);
             action = GUEST_FAILED;
         }
     }
 
     alarm(0);
+    pthread_mutex_lock(&pause_lock);
     active_run = NULL;
+    pthread_cond_broadcast(&pause_changed);
+    pthread_mutex_unlock(&pause_lock);
     terminal_restore();
     fprintf(stderr, "vmm-run: %s after %lu VM exits\n",
             action == GUEST_PASSED ? "guest finished" : "guest stopped",

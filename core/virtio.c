@@ -159,17 +159,53 @@ int virtio_take(struct virtio_device *dev, struct virtio_queue *q,
     return 1;
 }
 
+/* Copy "size" bytes from the front of a list of pieces, and remove them. */
+bool virtio_copy_front(struct iovec **iov, unsigned *count, void *target,
+                       size_t size)
+{
+    uint8_t *out = target;
+    while (size > 0) {
+        if (*count == 0)
+            return false;
+        size_t n = (*iov)->iov_len < size ? (*iov)->iov_len : size;
+        memcpy(out, (*iov)->iov_base, n);
+        out += n;
+        size -= n;
+        (*iov)->iov_base = (uint8_t *)(*iov)->iov_base + n;
+        (*iov)->iov_len -= n;
+        if ((*iov)->iov_len == 0) {
+            (*iov)++;
+            (*count)--;
+        }
+    }
+    return true;
+}
+
+/* Write one answer into the used ring. The guest cannot see it yet. */
+void virtio_fill(struct virtio_device *dev, struct virtio_queue *q,
+                 unsigned offset, uint16_t head, uint32_t written)
+{
+    struct vring_used_elem *entry =
+        &used(dev, q)->ring[(uint16_t)(q->next_used + offset) % q->size];
+    __atomic_store_n(&entry->id, head, __ATOMIC_RELAXED);
+    __atomic_store_n(&entry->len, written, __ATOMIC_RELAXED);
+}
+
+/* Show the guest the next "count" answers. */
+void virtio_publish(struct virtio_device *dev, struct virtio_queue *q,
+                    unsigned count)
+{
+    q->next_used = (uint16_t)(q->next_used + count);
+    /* "Release": the guest sees the entries before it sees the new index. */
+    __atomic_store_n(&used(dev, q)->idx, q->next_used, __ATOMIC_RELEASE);
+}
+
 /* Tell the guest that a request is done, and how much we wrote for it. */
 void virtio_give(struct virtio_device *dev, struct virtio_queue *q,
                  uint16_t head, uint32_t written)
 {
-    struct vring_used *ring = used(dev, q);
-    struct vring_used_elem *entry = &ring->ring[q->next_used % q->size];
-    __atomic_store_n(&entry->id, head, __ATOMIC_RELAXED);
-    __atomic_store_n(&entry->len, written, __ATOMIC_RELAXED);
-    q->next_used++;
-    /* "Release": the guest sees the entry before it sees the new index. */
-    __atomic_store_n(&ring->idx, q->next_used, __ATOMIC_RELEASE);
+    virtio_fill(dev, q, 0, head, written);
+    virtio_publish(dev, q, 1);
 }
 
 /* Interrupt the guest after giving answers, unless it asked us not to. */

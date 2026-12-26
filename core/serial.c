@@ -2,11 +2,12 @@
  * A 16550A serial port, the chip behind COM1 in every PC. Linux has a
  * driver for it, so it gives the guest a text console with input.
  *
- * Output goes straight to stdout. Input is read by a separate thread, which
+ * Output goes to stdout, or to the console of a VM in the background. Input is read by a separate thread, which
  * waits when the guest does not collect its characters.
  */
 #define _GNU_SOURCE
 #include "vm.h"
+#include "control.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -40,10 +41,12 @@
 #define LCR_DLAB        0x80
 #define MCR_LOOPBACK    0x10
 #define LSR_RECEIVED    0x01
+#define LSR_BREAK       0x10
 #define LSR_CAN_SEND    0x60         /* always: we never have to wait    */
 #define MSR_CONNECTED   0xB0
 
 #define INPUT_SIZE      1024
+#define BREAK           0x100        /* in the input: not a character    */
 #define ESCAPE_KEY      0x01         /* Ctrl-A */
 
 struct serial {
@@ -53,8 +56,9 @@ struct serial {
     bool     fifo_on;
     bool     can_send_pending;       /* "you can send again" not yet read */
     bool     line_high;              /* state of the interrupt line      */
-    uint8_t  input[INPUT_SIZE];
+    uint16_t input[INPUT_SIZE];      /* characters, or BREAK             */
     size_t   input_start, input_count;
+    bool     break_reported;         /* LSR already showed this BREAK    */
     bool     stopping;
 
     pthread_t thread;
@@ -64,6 +68,10 @@ struct serial {
 
 int serial_print(const void *data, size_t size)
 {
+    if (control_is_active()) {
+        control_console_output(data, size);
+        return 0;
+    }
     const uint8_t *p = data;
     while (size > 0) {
         ssize_t n = write(STDOUT_FILENO, p, size);
@@ -139,6 +147,7 @@ int serial_write(struct vm *vm, unsigned reg, uint8_t value)
             s->fifo_on = value & FCR_ENABLE;
             if (value & FCR_CLEAR_INPUT) {
                 s->input_count = 0;
+                s->break_reported = false;
                 pthread_cond_signal(&s->space);
             }
             break;
@@ -173,7 +182,8 @@ uint8_t serial_read(struct vm *vm, unsigned reg)
         switch (reg) {
         case REG_DATA:
             if (s->input_count > 0) {
-                value = s->input[s->input_start];
+                value = (uint8_t)s->input[s->input_start];
+                s->break_reported = false;
                 s->input_start = (s->input_start + 1) % INPUT_SIZE;
                 s->input_count--;
                 pthread_cond_signal(&s->space);
@@ -197,6 +207,11 @@ uint8_t serial_read(struct vm *vm, unsigned reg)
             break;
         case REG_LSR:
             value = LSR_CAN_SEND | (s->input_count > 0 ? LSR_RECEIVED : 0);
+            if (s->input_count > 0 && s->input[s->input_start] == BREAK &&
+                !s->break_reported) {
+                value |= LSR_BREAK;          /* reading it clears it */
+                s->break_reported = true;
+            }
             break;
         case REG_MSR:
             /* In loopback mode the chip hears its own control signals.
@@ -229,6 +244,42 @@ static bool give_to_guest(struct vm *vm, uint8_t c)
     if (ok) {
         s->input[(s->input_start + s->input_count) % INPUT_SIZE] = c;
         s->input_count++;
+        update_line(vm);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return ok;
+}
+
+/* Add as many characters as there is space for. Returns their number. */
+size_t serial_input(struct vm *vm, const uint8_t *data, size_t size)
+{
+    struct serial *s = vm->serial;
+    size_t done = 0;
+    pthread_mutex_lock(&s->lock);
+    while (done < size && s->input_count < INPUT_SIZE) {
+        s->input[(s->input_start + s->input_count) % INPUT_SIZE] = data[done];
+        s->input_count++;
+        done++;
+    }
+    update_line(vm);
+    pthread_mutex_unlock(&s->lock);
+    return done;
+}
+
+/*
+ * On a serial console, Linux takes the key after a "break" as a command to
+ * the kernel itself. That works even if no program in the guest cooperates.
+ */
+bool serial_send_sysrq(struct vm *vm, char key)
+{
+    struct serial *s = vm->serial;
+    pthread_mutex_lock(&s->lock);
+    bool ok = s->input_count + 2 <= INPUT_SIZE;
+    if (ok) {
+        size_t end = s->input_start + s->input_count;
+        s->input[end % INPUT_SIZE] = BREAK;
+        s->input[(end + 1) % INPUT_SIZE] = (uint8_t)key;
+        s->input_count += 2;
         update_line(vm);
     }
     pthread_mutex_unlock(&s->lock);

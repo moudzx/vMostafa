@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "vm.h"
 #include "disk.h"
+#include "net.h"
 #include "vmm_abi.h"
 
 #include <errno.h>
@@ -24,6 +25,8 @@
 #define MSR_MTRR_DEF_TYPE     0x2FF
 #define MTRR_ENABLE           (1u << 11)
 #define MTRR_WRITE_BACK       6u
+
+_Static_assert(MAX_DEVICES == VIRTIO_MOST, "every device has an address");
 
 int error_errno(const char *what)
 {
@@ -264,17 +267,33 @@ unsigned vm_device_irq(unsigned index)
     return irqs[index];
 }
 
+static uint64_t next_address(const struct vm *vm)
+{
+    return VIRTIO_ADDR + vm->device_count * VIRTIO_STEP;
+}
+
+int vm_add_net(struct vm *vm, const char *tap, const uint8_t mac[6])
+{
+    if (vm->net || vm->device_count == MAX_DEVICES)
+        return error_msg("a VM can have only one network card");
+    vm->net = net_create(vm, tap, mac, next_address(vm),
+                         vm_device_irq(vm->device_count));
+    if (!vm->net)
+        return -1;
+    vm->devices[vm->device_count++] = net_device(vm->net);
+    return 0;
+}
+
 int vm_add_disk(struct vm *vm, const char *path, bool read_only)
 {
     if (vm->disk_count == MAX_DISKS)
         return error_msg("a VM can have at most %d disks", MAX_DISKS);
-    unsigned index = vm->disk_count;
-    struct disk *disk = disk_create(vm, path, read_only,
-                                    VIRTIO_ADDR + index * VIRTIO_STEP,
-                                    vm_device_irq(index));
+    struct disk *disk = disk_create(vm, path, read_only, next_address(vm),
+                                    vm_device_irq(vm->device_count));
     if (!disk)
         return -1;
     vm->disks[vm->disk_count++] = disk;
+    vm->devices[vm->device_count++] = disk_device(disk);
     return 0;
 }
 
@@ -283,6 +302,8 @@ void vm_destroy(struct vm *vm)
     /* First, because its threads use everything else. */
     for (unsigned i = 0; i < vm->disk_count; i++)
         disk_destroy(vm->disks[i]);
+    if (vm->net)
+        net_destroy(vm->net);
     serial_destroy(vm);
     if (vm->run)
         munmap(vm->run, vm->run_size);

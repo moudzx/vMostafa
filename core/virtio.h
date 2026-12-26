@@ -37,7 +37,7 @@ struct virtio_chain {
 
 struct virtio_device {
     struct vm      *vm;
-    uint32_t        id;              /* 2 is a disk                       */
+    uint32_t        id;              /* 1: network card, 2: disk          */
     uint64_t        address;         /* of the registers                  */
     unsigned        irq;
     int             irq_fd;          /* writing here interrupts the guest */
@@ -71,6 +71,12 @@ int  virtio_take(struct virtio_device *dev, struct virtio_queue *q,
                  struct virtio_chain *chain);   /* 1: taken, 0: none, -1: bad */
 void virtio_give(struct virtio_device *dev, struct virtio_queue *q,
                  uint16_t head, uint32_t written);
+void virtio_fill(struct virtio_device *dev, struct virtio_queue *q,
+                 unsigned offset, uint16_t head, uint32_t written);
+void virtio_publish(struct virtio_device *dev, struct virtio_queue *q,
+                    unsigned count);
+bool virtio_copy_front(struct iovec **iov, unsigned *count, void *target,
+                       size_t size);
 void virtio_interrupt(struct virtio_device *dev, struct virtio_queue *q);
 void virtio_broken(struct virtio_device *dev, const char *reason);
 
