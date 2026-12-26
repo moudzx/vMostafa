@@ -39,15 +39,6 @@ static void cpu_burn(void)
     print("cpu_burn: %lu rounds\n", rounds);
 }
 
-/* The value that belongs at one position, for one version of one page. */
-static uint64_t pattern(uint64_t page, uint64_t version, uint64_t position)
-{
-    uint64_t x = page * 0x9E3779B97F4A7C15ull ^ version * 0xC2B2AE3D27D4EB4Full
-                 ^ position;
-    x ^= x >> 31;
-    return x * 0x94D049BB133111EBull;
-}
-
 /*
  * memcheck [MEGABYTES] [MB_PER_SECOND] [SECONDS]: keep changing memory at a
  * chosen rate, and check every page before changing it.
@@ -128,7 +119,41 @@ static void crash_triple(void)
     __asm__ volatile("lidt %0; int3" : : "m"(empty));
 }
 
+/* The disk programs need a disk. */
+static uint64_t devices;
+
+static void need_disk(void)
+{
+    if (!disk_init(devices))
+        panic("there is no working disk: start vmm-run with --disk");
+}
+
+static void run_io_basic(void)  { need_disk(); io_basic(); }
+static void run_io_log(void)    { need_disk(); io_log(arg_or(0, 1)); }
+static void run_io_speed(void)  { need_disk(); io_speed(arg_or(0, 3)); }
+static void run_io_replay(void)
+{
+    need_disk();
+    io_replay(arg_or(0, 1), arg_or(1, 1));
+}
+static void run_io_verify(void)
+{
+    need_disk();
+    io_verify(arg_or(0, 16), arg_or(1, 200), arg_or(2, 1));
+}
+static void run_ring_abuse(void)
+{
+    need_disk();
+    ring_abuse(arg_or(0, 1), arg_or(1, 100));
+}
+
 static const struct { const char *name; void (*run)(void); } programs[] = {
+    { "io_basic",      run_io_basic   },
+    { "io_verify",     run_io_verify  },
+    { "io_log",        run_io_log     },
+    { "io_replay",     run_io_replay  },
+    { "io_speed",      run_io_speed   },
+    { "ring_abuse",    run_ring_abuse },
     { "counter",       counter       },
     { "cpu_burn",      cpu_burn      },
     { "memcheck",      memcheck      },
@@ -177,6 +202,7 @@ void kernel_main(const struct vmm_boot_info *info)
     if (info->magic != VMM_BOOT_MAGIC)
         panic("the boot information is missing");
     const char *name = parse_command((const char *)info->cmdline);
+    devices = info->devices;
     memory_init(info->ram_size);
     timer_init();
     interrupts_on();

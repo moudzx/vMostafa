@@ -52,6 +52,14 @@ bool text_equal(const char *a, const char *b)
     return *a == *b;
 }
 
+uint64_t pattern(uint64_t page, uint64_t version, uint64_t position)
+{
+    uint64_t x = page * 0x9E3779B97F4A7C15ull ^ version * 0xC2B2AE3D27D4EB4Full
+                 ^ position;
+    x ^= x >> 31;
+    return x * 0x94D049BB133111EBull;
+}
+
 /* ---- Output -------------------------------------------------------------- */
 
 static void put_char(char c)

@@ -18,6 +18,12 @@
 #define GUEST_KERNEL_ADDR   0x00100000u  /* the kernel image, at 1 MB         */
 #define GUEST_KERNEL_LIMIT  0x00400000u  /* the test OS must end below 4 MB   */
 
+/* Virtio devices: each has one page of registers and one interrupt line. */
+#define VIRTIO_ADDR         0xD0000000u
+#define VIRTIO_STEP         0x1000u
+#define VIRTIO_MOST         4u
+#define VIRTIO_IRQS         { 5, 6, 7, 9 }
+
 /* ---- I/O ports ---------------------------------------------------------- */
 
 #define PORT_SERIAL         0x3F8        /* 0x3F8 to 0x3FF, text output       */
@@ -36,6 +42,7 @@ struct vmm_boot_info {
     uint64_t magic;
     uint64_t ram_size;       /* bytes, a multiple of 2 MB */
     uint64_t cmdline;        /* guest address of the text */
+    uint64_t devices;        /* number of virtio devices  */
 };
 
 /* ---- Header at the start of the test OS image ---------------------------- */
@@ -90,7 +97,7 @@ static inline uint32_t vmm_crc32(uint32_t crc, const void *data, uint64_t size)
     return ~crc;
 }
 
-_Static_assert(sizeof(struct vmm_boot_info) == 24, "shared format");
+_Static_assert(sizeof(struct vmm_boot_info) == 32, "shared format");
 _Static_assert(sizeof(struct vmm_image_header) == 32, "shared format");
 _Static_assert(sizeof(struct vmm_hypercall) == 40, "shared format");
 

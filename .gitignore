@@ -2,3 +2,5 @@ vmm-run
 build/
 guest/out/
 guest/work/
+disk.img
+disk.img.tmp

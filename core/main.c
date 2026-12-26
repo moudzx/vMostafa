@@ -22,12 +22,13 @@
 static int usage(const char *program)
 {
     fprintf(stderr,
-        "usage: %s --kernel FILE [--initrd FILE] [--mem SIZE] [--cmd TEXT]\n"
-        "               [--timeout SECONDS]\n"
+        "usage: %s --kernel FILE [--initrd FILE] [--disk FILE[,ro]]...\n"
+        "               [--mem SIZE] [--cmd TEXT] [--timeout SECONDS]\n"
         "       %s [hello|invalid|outside|hang]\n"
         "\n"
         "  --kernel FILE      Linux bzImage or test OS image to boot\n"
         "  --initrd FILE      initramfs for Linux\n"
+        "  --disk FILE[,ro]   disk image, up to four. ro: read-only\n"
         "  --mem SIZE         guest memory, such as 64M or 1G (default 64M)\n"
         "  --cmd TEXT         command line for the guest\n"
         "  --timeout SECONDS  stop the guest after this time (default: never)\n"
@@ -65,11 +66,22 @@ static bool parse_memory(const char *text, uint64_t *bytes)
     return true;
 }
 
+/* "FILE" or "FILE,ro" */
+static int add_disk(struct vm *vm, char *text)
+{
+    size_t length = strlen(text);
+    bool read_only = length > 3 && strcmp(text + length - 3, ",ro") == 0;
+    if (read_only)
+        text[length - 3] = '\0';
+    return vm_add_disk(vm, text, read_only);
+}
+
 int main(int argc, char **argv)
 {
     static const struct option options[] = {
         { "kernel",  required_argument, NULL, 'k' },
         { "initrd",  required_argument, NULL, 'i' },
+        { "disk",    required_argument, NULL, 'd' },
         { "mem",     required_argument, NULL, 'm' },
         { "cmd",     required_argument, NULL, 'c' },
         { "timeout", required_argument, NULL, 't' },
@@ -79,6 +91,8 @@ int main(int argc, char **argv)
     uint64_t ram_size = DEFAULT_MB * MB;
     unsigned long timeout = 0;
     bool kernel_options = false;
+    char *disks[MAX_DISKS];
+    unsigned disk_count = 0;
     char *end;
     int option;
 
@@ -90,6 +104,13 @@ int main(int argc, char **argv)
             break;
         case 'i':
             initrd = optarg;
+            break;
+        case 'd':
+            if (disk_count == MAX_DISKS) {
+                error_msg("a VM can have at most %d disks", MAX_DISKS);
+                return 2;
+            }
+            disks[disk_count++] = optarg;
             break;
         case 'm':
             if (!parse_memory(optarg, &ram_size)) {
@@ -126,6 +147,8 @@ int main(int argc, char **argv)
 
     struct vm vm;
     int result = vm_create(&vm, ram_size, demo != NULL);
+    for (unsigned i = 0; i < disk_count && result == 0; i++)
+        result = add_disk(&vm, disks[i]);
     if (result == 0)
         result = demo ? demo_load(&vm, demo)
                       : boot_kernel(&vm, kernel, initrd, cmdline);

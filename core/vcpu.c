@@ -1,6 +1,8 @@
 /* Running the guest and handling every VM exit. */
 #define _GNU_SOURCE
 #include "vm.h"
+#include "disk.h"
+#include "virtio.h"
 #include "vmm_abi.h"
 
 #include <errno.h>
@@ -238,6 +240,21 @@ static enum action handle_io(struct vm *vm)
     return GUEST_FAILED;
 }
 
+/* ---- Memory-mapped devices ----------------------------------------------- */
+
+static bool handle_device(struct vm *vm, uint64_t address, uint8_t *data,
+                          uint32_t size, bool is_write)
+{
+    if (address < VIRTIO_ADDR)
+        return false;
+    uint64_t index = (address - VIRTIO_ADDR) / VIRTIO_STEP;
+    if (index >= vm->disk_count)
+        return false;
+    virtio_access(disk_device(vm->disks[index]), address % VIRTIO_STEP, data,
+                  size, is_write);
+    return true;
+}
+
 /* ---- The main loop ------------------------------------------------------- */
 
 static enum action handle_exit(struct vm *vm)
@@ -252,6 +269,9 @@ static enum action handle_exit(struct vm *vm)
         return GUEST_PASSED;
 
     case KVM_EXIT_MMIO:
+        if (handle_device(vm, run->mmio.phys_addr, run->mmio.data,
+                          run->mmio.len, run->mmio.is_write))
+            return KEEP_RUNNING;
         if (vm->guest == GUEST_LINUX) {      /* an empty address, as above */
             if (!run->mmio.is_write)
                 memset(run->mmio.data, 0xFF, sizeof run->mmio.data);

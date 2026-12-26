@@ -6,9 +6,9 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** milestone 3 of 12. It boots two operating systems: unmodified
-Linux with an interactive shell, and a small 64-bit OS written from scratch
-to test the hypervisor.
+**Status:** milestone 4 of 12. It boots two operating systems: unmodified
+Linux with an interactive shell and a disk, and a small 64-bit OS written from
+scratch to test the hypervisor.
 
 ## Requirements
 
@@ -32,12 +32,13 @@ make run        # boot the test OS and run its self-test
 make guest      # build a Linux kernel for the VM (once, a few minutes)
 make linux      # boot Linux and open a shell in it
 make test       # run every test (needs "make guest" first)
+make fuzz MINUTES=10   # attack the virtual disk, with memory checks on
 ```
 
 `make guest` needs a few more packages:
 
 ```bash
-sudo apt install flex bison bc libelf-dev libssl-dev busybox-static
+sudo apt install e2fsprogs cpio flex bison bc libelf-dev libssl-dev busybox-static
 ```
 
 It downloads the kernel source from the Ubuntu package `linux-source-6.8.0`,
@@ -60,6 +61,7 @@ selftest: 20 passed, 0 failed
 |---|---|
 | `--kernel FILE` | Linux `bzImage` or test OS image to boot |
 | `--initrd FILE` | Initramfs for Linux |
+| `--disk FILE[,ro]` | Raw disk image, up to 4 times. `,ro` makes it read-only. |
 | `--mem SIZE` | Guest memory, from `16M` to `3G` (default `64M`) |
 | `--cmd TEXT` | Test OS: the program to run. Linux: extra kernel options. |
 | `--timeout SECONDS` | Stop the guest after this time (default: never) |
@@ -70,12 +72,14 @@ Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
 
 ```bash
 ./vmm-run --kernel guest/out/bzImage --initrd guest/out/initramfs.cpio.gz \
-          --mem 256M --cmd quiet
+          --mem 256M --cmd quiet --disk disk.img
 ```
 
 Every key goes to the guest, including Ctrl-C. Type `exit` or `poweroff` to
-stop the VM, or press Ctrl-A and then X to stop it from outside. The guest has
-no disk yet, so everything in it is lost when it stops.
+stop the VM, or press Ctrl-A and then X to stop it from outside. 
+`make linux` creates `disk.img`, a 256 MB disk. The guest shows it as `/disk`,
+and files there are kept when the VM stops. Everything else is lost. With
+`--cmd "vmm.run=/disk/job.sh"`, the guest runs that script and stops.
 
 ### Programs in the test OS
 
@@ -85,11 +89,19 @@ no disk yet, so everything in it is lost when it stops.
 | `counter [COUNT] [MS]` | Counts, with a pause between numbers |
 | `cpu_burn [SECONDS]` | Keeps the CPU busy |
 | `memcheck [MB] [MB_PER_SECOND] [SECONDS]` | Changes memory and checks every page |
+| `io_basic` | Checks every kind of disk request |
+| `io_verify [MB] [TOTAL_MB] [SEED]` | Random reads and writes, all compared |
+| `io_log [RUN]` | Writes numbered blocks until it is killed |
+| `io_replay RUN COUNT` | Checks the blocks that `io_log` saved |
+| `io_speed [SECONDS]` | Measures random 4 KB reads and writes |
+| `ring_abuse [SEED] [ROUNDS]` | Attacks the disk with broken requests |
 | `crash_opcode` | Runs an invalid instruction |
 | `crash_page` | Writes to an address that is not mapped |
 | `crash_stack` | Overflows the stack |
 | `crash_outside` | Reads past the end of RAM |
 | `crash_triple` | Crashes so badly that the CPU gives up |
+
+The disk programs need `--disk`, and **overwrite what is on it**.
 
 Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 `hello`, `invalid`, `outside` and `hang`.
@@ -100,7 +112,9 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
   version tagged `m1`, when all the code was in one file.
 - [Milestone 2: Custom OS](doc/m2-custom-os.md). It describes the version
   tagged `m2`.
-- [Milestone 3: Boot Linux](doc/m3-boot-linux.md)
+- [Milestone 3: Boot Linux](doc/m3-boot-linux.md). It describes the version
+  tagged `m3`.
+- [Milestone 4: Virtual disk](doc/m4-virtual-disk.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
   architecture, migration protocol and test plan. It describes the planned
@@ -117,11 +131,16 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `core/linux.c` | The Linux boot protocol |
 | `core/serial.c` | The serial port, with keyboard input |
 | `core/terminal.c` | Passes every key to the guest |
+| `core/virtio.c` | Registers and queues of virtio devices |
+| `core/disk.c` | The virtual disk |
+| `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |
 | `core/demo.c` | The 16-bit programs from milestone 1 |
 | `testos/boot.S` | First instructions and interrupt entry points |
 | `testos/interrupts.c` | Exceptions, interrupts and the timer |
 | `testos/memory.c` | Page allocation and page tables |
+| `testos/disk.c` | The disk driver |
+| `testos/disktest.c` | Programs that check the disk |
 | `testos/lib.c` | Text output, memory helpers and hypercalls |
 | `testos/selftest.c` | The 20 checks |
 | `testos/main.c` | Startup and the other programs |
@@ -130,4 +149,4 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `guest/linux.config` | Options of the Linux kernel for the VM |
 | `guest/init` | The first program that Linux runs |
 | `guest/build.sh` | Builds that kernel and its tiny root system |
-| `tests/` | One test script for each milestone |
+| `tests/` | One test script for each milestone, and `fuzz.sh` |

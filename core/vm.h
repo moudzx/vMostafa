@@ -16,6 +16,9 @@ enum guest_type {
 };
 
 struct serial;
+struct disk;
+
+#define MAX_DISKS 4
 
 struct vm {
     int             kvm_fd;      /* /dev/kvm                               */
@@ -26,6 +29,8 @@ struct vm {
     struct kvm_run *run;         /* page shared with KVM: why did we exit? */
     size_t          run_size;
     struct serial  *serial;      /* the serial port, COM1                  */
+    struct disk    *disks[MAX_DISKS];
+    unsigned        disk_count;
     enum guest_type guest;
     unsigned long   exits;       /* VM exits handled by this process       */
 };
@@ -33,6 +38,8 @@ struct vm {
 /* vm.c: create and destroy */
 int   vm_create(struct vm *vm, uint64_t ram_size, bool is_demo);
 void  vm_destroy(struct vm *vm);
+int   vm_add_disk(struct vm *vm, const char *path, bool read_only);
+unsigned vm_device_irq(unsigned index);
 void *vm_guest_ptr(struct vm *vm, uint64_t address, uint64_t length);
 
 /* boot.c: 64-bit kernels, both our test OS and Linux */

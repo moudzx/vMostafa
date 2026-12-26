@@ -57,6 +57,7 @@ volatile struct expected_fault expected_fault;
 volatile uint64_t timer_ticks;
 volatile uint64_t breakpoints;
 
+static void (*line_handlers[16])(void);          /* of the devices */
 static struct idt_entry idt[256];
 static struct tss tss;
 static uint8_t emergency_stack[8192] __attribute__((aligned(16)));
@@ -112,6 +113,14 @@ void interrupt_dispatch(struct interrupt_frame *f)
 {
     if (f->vector == VECTOR_TIMER) {
         timer_ticks++;
+        outb(PIC1_COMMAND, PIC_DONE);
+        return;
+    }
+    if (f->vector > VECTOR_TIMER && f->vector < VECTOR_TIMER + 16 &&
+        line_handlers[f->vector - VECTOR_TIMER]) {
+        line_handlers[f->vector - VECTOR_TIMER]();
+        if (f->vector >= VECTOR_TIMER + 8)
+            outb(PIC2_COMMAND, PIC_DONE);
         outb(PIC1_COMMAND, PIC_DONE);
         return;
     }
@@ -199,6 +208,17 @@ void timer_init(void)
     outb(PIT_COMMAND, 0x34);                 /* channel 0, repeat forever */
     outb(PIT_CHANNEL_0, (uint8_t)divisor);
     outb(PIT_CHANNEL_0, (uint8_t)(divisor >> 8));
+}
+
+/* Let a device interrupt us through one of the 16 lines. */
+void interrupt_allow(unsigned line, void (*handler)(void))
+{
+    line_handlers[line] = handler;
+    if (line >= 8) {
+        outb(PIC2_DATA, inb(PIC2_DATA) & (uint8_t)~(1u << (line - 8)));
+        line = 2;                            /* chip 2 reports through it */
+    }
+    outb(PIC1_DATA, inb(PIC1_DATA) & (uint8_t)~(1u << line));
 }
 
 void sleep_ticks(uint64_t ticks)

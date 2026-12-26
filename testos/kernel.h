@@ -96,11 +96,13 @@ extern volatile uint64_t breakpoints;
 void interrupts_init(void);
 void timer_init(void);
 void sleep_ticks(uint64_t ticks);
+void interrupt_allow(unsigned line, void (*handler)(void));
 
 /* ---- memory.c: pages ----------------------------------------------------- */
 
 #define PAGE_PRESENT  (1ull << 0)
 #define PAGE_WRITE    (1ull << 1)
+#define PAGE_NO_CACHE (1ull << 4)               /* for device registers   */
 #define PAGE_HUGE     (1ull << 7)
 #define PAGE_NO_EXEC  (1ull << 63)
 
@@ -115,6 +117,45 @@ void     page_free(void *page);
 void    *pages_alloc_contiguous(uint64_t count);/* not zeroed, or NULL    */
 void     page_map(uint64_t virtual_addr, uint64_t physical, uint64_t flags);
 void     page_unmap(uint64_t virtual_addr);
+
+/* ---- disk.c: the virtio disk --------------------------------------------- */
+
+#define DISK_READ         0u
+#define DISK_WRITE        1u
+#define DISK_FLUSH        4u                    /* save everything so far */
+#define DISK_ID           8u
+#define DISK_ERROR        1u                    /* results                */
+#define DISK_UNSUPPORTED  2u
+#define DISK_SLOTS        16u                   /* requests at one time   */
+
+extern volatile uint64_t disk_interrupts;
+
+bool     disk_init(uint64_t devices);
+bool     disk_start(void);
+void     disk_reset(void);
+void     disk_interrupt(void);
+uint64_t disk_sectors(void);
+bool     disk_read_only(void);
+void     disk_begin(unsigned slot, uint32_t type, uint64_t sector, void *data,
+                    uint32_t bytes, unsigned split);
+int      disk_finished(uint8_t *status);
+int      disk_wait(uint8_t *status);
+uint8_t  disk_do(uint32_t type, uint64_t sector, void *data, uint32_t bytes,
+                 unsigned split);
+
+/* ---- disktest.c: programs that check the disk ---------------------------- */
+
+void io_basic(void);
+void io_verify(uint64_t area_mb, uint64_t total_mb, uint64_t seed);
+void io_log(uint64_t run);
+void io_replay(uint64_t run, uint64_t count);
+void io_speed(uint64_t seconds);
+void ring_abuse(uint64_t seed, uint64_t rounds);
+
+/* ---- lib.c: test data ----------------------------------------------------- */
+
+/* The value that belongs at one position, for one version of one page. */
+uint64_t pattern(uint64_t page, uint64_t version, uint64_t position);
 
 /* ---- selftest.c ---------------------------------------------------------- */
 

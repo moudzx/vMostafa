@@ -1,6 +1,8 @@
 /* Creating and destroying a virtual machine. */
 #define _GNU_SOURCE
 #include "vm.h"
+#include "disk.h"
+#include "vmm_abi.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -17,6 +19,7 @@
 #define KVM_TSS_ADDR          0xFFFBD000ul
 
 #define MAX_CPUID_ENTRIES     256
+#define GUARD_SIZE            (1ull << 20)
 
 #define MSR_MTRR_DEF_TYPE     0x2FF
 #define MTRR_ENABLE           (1u << 11)
@@ -77,13 +80,19 @@ static int open_kvm(struct vm *vm)
 
 static int create_memory(struct vm *vm, uint64_t ram_size)
 {
-    /* Linux provides the pages only when the guest first touches them. */
-    void *ram = mmap(NULL, ram_size, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (ram == MAP_FAILED)
+    /* First reserve the whole range without any access, then open the middle.
+     * If a bug ever made us leave guest memory, we would crash immediately
+     * instead of damaging our own data. */
+    uint8_t *range = mmap(NULL, ram_size + 2 * GUARD_SIZE, PROT_NONE,
+                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (range == MAP_FAILED)
         return error_errno("cannot allocate guest memory");
+    uint8_t *ram = range + GUARD_SIZE;
     vm->ram = ram;
     vm->ram_size = ram_size;
+    /* Linux provides the pages only when the guest first touches them. */
+    if (mprotect(ram, ram_size, PROT_READ | PROT_WRITE) < 0)
+        return error_errno("cannot allocate guest memory");
 
     struct kvm_userspace_memory_region region = {
         .slot            = 0,
@@ -247,9 +256,34 @@ int vm_create(struct vm *vm, uint64_t ram_size, bool is_demo)
     return serial_create(vm);
 }
 
+/* ---- Devices ------------------------------------------------------------- */
+
+unsigned vm_device_irq(unsigned index)
+{
+    static const uint8_t irqs[VIRTIO_MOST] = VIRTIO_IRQS;
+    return irqs[index];
+}
+
+int vm_add_disk(struct vm *vm, const char *path, bool read_only)
+{
+    if (vm->disk_count == MAX_DISKS)
+        return error_msg("a VM can have at most %d disks", MAX_DISKS);
+    unsigned index = vm->disk_count;
+    struct disk *disk = disk_create(vm, path, read_only,
+                                    VIRTIO_ADDR + index * VIRTIO_STEP,
+                                    vm_device_irq(index));
+    if (!disk)
+        return -1;
+    vm->disks[vm->disk_count++] = disk;
+    return 0;
+}
+
 void vm_destroy(struct vm *vm)
 {
-    serial_destroy(vm);              /* first: its thread uses the rest */
+    /* First, because its threads use everything else. */
+    for (unsigned i = 0; i < vm->disk_count; i++)
+        disk_destroy(vm->disks[i]);
+    serial_destroy(vm);
     if (vm->run)
         munmap(vm->run, vm->run_size);
     if (vm->vcpu_fd >= 0)
@@ -257,7 +291,7 @@ void vm_destroy(struct vm *vm)
     if (vm->vm_fd >= 0)
         close(vm->vm_fd);
     if (vm->ram)
-        munmap(vm->ram, vm->ram_size);
+        munmap(vm->ram - GUARD_SIZE, vm->ram_size + 2 * GUARD_SIZE);
     if (vm->kvm_fd >= 0)
         close(vm->kvm_fd);
     memset(vm, 0, sizeof *vm);

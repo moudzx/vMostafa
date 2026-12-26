@@ -7,6 +7,7 @@
 #include "vmm_abi.h"
 
 #include <asm/bootparam.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -185,22 +186,25 @@ static int load_initrd(struct vm *vm, const char *path, uint64_t kernel_end,
     return 0;
 }
 
+/* Our options, then where the devices are, then the user's own options. */
 static int write_cmdline(struct vm *vm, const char *extra,
                          const struct setup_header *header)
 {
-    size_t base = strlen(base_cmdline), more = strlen(extra);
-    size_t limit = GUEST_CMDLINE_MAX - 1;
-    if (header->cmdline_size < limit)
-        limit = header->cmdline_size;
-    if (more > limit || base + 1 + more > limit)
-        return error_msg("the command line is too long");
-
     char *target = (char *)vm->ram + GUEST_CMDLINE_ADDR;
-    memcpy(target, base_cmdline, base + 1);
-    if (more) {
-        target[base] = ' ';
-        memcpy(target + base + 1, extra, more + 1);
-    }
+    size_t limit = GUEST_CMDLINE_MAX;
+    if (header->cmdline_size + 1ull < limit)
+        limit = header->cmdline_size + 1ull;
+
+    int length = snprintf(target, limit, "%s", base_cmdline);
+    for (unsigned i = 0; i < vm->disk_count && (size_t)length < limit; i++)
+        length += snprintf(target + length, limit - (size_t)length,
+                           " virtio_mmio.device=4K@0x%x:%u",
+                           VIRTIO_ADDR + i * VIRTIO_STEP, vm_device_irq(i));
+    if ((size_t)length < limit && *extra)
+        length += snprintf(target + length, limit - (size_t)length, " %s",
+                           extra);
+    if ((size_t)length >= limit)
+        return error_msg("the command line is too long");
     return 0;
 }
 

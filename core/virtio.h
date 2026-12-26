@@ -1,0 +1,77 @@
+/*
+ * Virtio devices with memory-mapped registers, following version 1.2 of the
+ * virtio standard. This part is the same for every device. A disk or network
+ * card adds its own features, settings and request handling.
+ *
+ * Nothing that comes from the guest is trusted: not the registers, not the
+ * queues in its memory, and not the requests in those queues.
+ */
+#ifndef VIRTIO_H
+#define VIRTIO_H
+
+#include "vm.h"
+
+#include <pthread.h>
+#include <sys/uio.h>
+
+#define VIRTIO_QUEUE_SIZE  256       /* most requests in one queue        */
+#define VIRTIO_MAX_QUEUES  2
+
+/* One queue. The guest owns the memory, we only keep pointers into it. */
+struct virtio_queue {
+    uint32_t size;
+    bool     ready;
+    uint64_t desc_addr, avail_addr, used_addr;
+    uint16_t next_avail;             /* next request to take              */
+    uint16_t next_used;              /* next answer to give               */
+    int      notify_fd;              /* KVM signals this: "look at me"    */
+};
+
+/* A request taken from a queue: pieces of guest memory, already checked. */
+struct virtio_chain {
+    uint16_t     head;               /* identifies the request            */
+    unsigned     readable;           /* pieces with data from the guest   */
+    unsigned     writable;           /* pieces for our answer, after them */
+    struct iovec iov[VIRTIO_QUEUE_SIZE];
+};
+
+struct virtio_device {
+    struct vm      *vm;
+    uint32_t        id;              /* 2 is a disk                       */
+    uint64_t        address;         /* of the registers                  */
+    unsigned        irq;
+    int             irq_fd;          /* writing here interrupts the guest */
+    uint64_t        features;        /* what we offer                     */
+    const void     *config;          /* device settings, read-only        */
+    size_t          config_size;
+    unsigned        queue_count;
+
+    pthread_mutex_t lock;            /* protects everything below         */
+    struct virtio_queue queues[VIRTIO_MAX_QUEUES];
+    uint64_t        accepted;        /* features the driver chose         */
+    uint32_t        status, interrupt_status;
+    uint32_t        features_page, accepted_page, queue_index;
+
+    /* Called with the lock held. */
+    void (*started)(struct virtio_device *dev);
+    void (*finish_all)(struct virtio_device *dev);  /* wait for requests  */
+};
+
+int  virtio_create(struct virtio_device *dev, struct vm *vm);
+void virtio_destroy(struct virtio_device *dev);
+
+/* Handle a guest access to the registers. */
+void virtio_access(struct virtio_device *dev, uint64_t offset, uint8_t *data,
+                   uint32_t size, bool is_write);
+
+/* All of these need the lock. */
+bool virtio_running(const struct virtio_device *dev);
+bool virtio_accepted(const struct virtio_device *dev, unsigned feature);
+int  virtio_take(struct virtio_device *dev, struct virtio_queue *q,
+                 struct virtio_chain *chain);   /* 1: taken, 0: none, -1: bad */
+void virtio_give(struct virtio_device *dev, struct virtio_queue *q,
+                 uint16_t head, uint32_t written);
+void virtio_interrupt(struct virtio_device *dev, struct virtio_queue *q);
+void virtio_broken(struct virtio_device *dev, const char *reason);
+
+#endif

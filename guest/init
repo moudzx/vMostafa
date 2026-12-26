@@ -3,6 +3,7 @@
 # opens a shell or does what the kernel command line asks for:
 #   vmm.exit      stop immediately (used to measure the boot time)
 #   vmm.check     check the machine, print the result and stop
+#   vmm.run=FILE  run a script, for example from the disk, and stop
 #   vmm.mem=MB    with vmm.check (and before it): the expected memory
 /bin/busybox mkdir -p /proc /sys /dev /tmp /root
 /bin/busybox --install -s /bin
@@ -17,12 +18,21 @@ echo "vmm guest: Linux $(uname -r) is running"
 # This VM has no power button: restarting is how it tells the hypervisor
 # that it is finished. The shell reads this file too, through ENV.
 cat >/tmp/commands <<'X'
-poweroff() { /bin/busybox reboot -f; }
-halt()     { /bin/busybox reboot -f; }
-reboot()   { /bin/busybox reboot -f; }
+poweroff() { sync; cd /; umount /disk 2>/dev/null; /bin/busybox reboot -f; }
+halt()     { poweroff; }
+reboot()   { poweroff; }
 X
 . /tmp/commands
 export ENV=/tmp/commands
+
+# The first virtual disk, if there is one and it holds a file system.
+if [ -b /dev/vda ]; then
+    mkdir -p /disk
+    mount /dev/vda /disk 2>/dev/null ||
+        mount -o ro /dev/vda /disk 2>/dev/null ||
+        echo "vmm guest: /dev/vda has no file system that can be used"
+    grep -q " /disk " /proc/mounts && echo "vmm guest: disk mounted at /disk"
+fi
 
 check() {
     name=$1
@@ -58,7 +68,8 @@ programs_work() {
 memory_size() {
     want=$1
     have=$(awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
-    [ "$have" -le "$want" ] && [ "$have" -ge $((want * 80 / 100)) ]
+    # The kernel keeps up to 16 MB for itself, and 3% to manage the rest.
+    [ "$have" -le "$want" ] && [ "$have" -ge $((want * 97 / 100 - 16)) ]
 }
 
 megabytes=
@@ -66,6 +77,11 @@ for word in $(cat /proc/cmdline); do
     case $word in
     vmm.mem=*)
         megabytes=${word#vmm.mem=} ;;
+    vmm.run=*)
+        echo "vmm guest: running ${word#vmm.run=}"
+        sh "${word#vmm.run=}"
+        echo "vmm guest: finished with code $?"
+        poweroff ;;
     vmm.exit)
         poweroff ;;
     vmm.check)
