@@ -1,15 +1,53 @@
-CC     ?= gcc
-CFLAGS ?= -std=gnu11 -O2 -g -Wall -Wextra -Wshadow
+CC      ?= gcc
+OBJCOPY ?= objcopy
+CFLAGS  ?= -O2 -g
 
-vmm-run: core/main.c
-	$(CC) $(CFLAGS) -o $@ $<
+HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude
+GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
+               -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
+               -mgeneral-regs-only -fcf-protection=none \
+               -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
+               -fno-tree-loop-distribute-patterns
+GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
+               -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
-.PHONY: run test clean
-run: vmm-run
-	./vmm-run hello
+CORE_SRC   := $(wildcard core/*.c)
+TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
+                testos/interrupts.c testos/memory.c testos/selftest.c \
+                testos/main.c)
 
-test: vmm-run
+.PHONY: all run test clean
+all: vmm-run build/testos.bin
+
+vmm-run: $(CORE_SRC) core/vm.h include/vmm_abi.h
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CORE_SRC) $(LDFLAGS)
+
+build:
+	mkdir -p build
+
+build/%.S.o: testos/%.S | build
+	$(CC) $(GUEST_FLAGS) -c -o $@ $<
+
+build/%.c.o: testos/%.c testos/kernel.h include/vmm_abi.h | build
+	$(CC) $(GUEST_FLAGS) -c -o $@ $<
+
+build/testos.elf: $(TESTOS_OBJ) testos/linker.ld
+	$(CC) $(GUEST_LINK) -o $@ $(TESTOS_OBJ)
+
+build/mkimage: testos/mkimage.c include/vmm_abi.h | build
+	$(CC) $(HOST_FLAGS) -O2 -o $@ $<
+
+build/testos.bin: build/testos.elf build/mkimage
+	$(OBJCOPY) -O binary $< $@.tmp
+	./build/mkimage $@.tmp
+	mv $@.tmp $@
+
+run: all
+	./vmm-run --kernel build/testos.bin --cmd selftest
+
+test: all
 	bash tests/m1.sh
+	bash tests/m2.sh
 
 clean:
-	rm -f vmm-run
+	rm -rf vmm-run build
