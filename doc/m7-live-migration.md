@@ -155,7 +155,7 @@ them back. First it checks that nobody else has changed the disk.
 
 Run them with `make test`, or only these with `bash tests/m7.sh`. By default,
 each failure is tried twice at each point, 96 in total. The design document
-asks for 25 times. Run this once before a release:
+asks for 25 times. To run the longer version:
 
 ```bash
 FAULTS=25 MOVES=200 bash tests/m7.sh
@@ -188,8 +188,10 @@ All tests of milestones 1 to 6 passed again too. 95 of 100 boots of Linux
 finished within 140 ms. It was 190 ms with milestone 6, and 110 ms with
 milestone 5. The cause of these differences was not examined.
 
-Still to do before v0.3: each failure 25 times instead of twice, 1,000 moves in
-a row, and moving a VM with Redis and PostgreSQL while clients use them.
+**Not done.** The design document asks for more before v0.3: each failure 25
+times instead of twice, the pause and changing memory over 200 moves instead of
+30 and 50, 1,000 moves in a row, and moving a VM with Redis and PostgreSQL 100
+times while clients use them. v0.3 was released without these tests.
 
 **In the emulated machine:**
 

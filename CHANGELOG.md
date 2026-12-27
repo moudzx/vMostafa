@@ -1,17 +1,37 @@
 # Changes
 
-## Not released yet
+## v0.3: snapshots and live migration (27 December 2026)
+
+A running VM can now be saved to a file, or moved to another host while its
+programs and connections go on.
 
 **New**
 
 - `vmm snapshot` saves a running VM to a file, and `vmm restore` continues it.
+  Damaged files, and disks that were changed in the meantime, are refused.
 - `vmm migrate` moves a running VM to another host. A controller makes sure
-  that it never runs twice. New commands: `controller`, `host` and `hosts`.
+  that it never runs twice, whatever fails on the way. New commands:
+  `controller`, `host` and `hosts`.
 
 **Fixed**
 
 - `vmm network down` could refuse for up to a second after the last VM had
   ended.
+
+**Measured** on a laptop with an Intel Core i7-13620H, between two hosts on that
+laptop: a VM with 512 MB that changes 50 MB per second, moved at the speed of a
+1 Gbit/s network, gave no answer for 115 ms in half of 30 moves, and for at most
+180 ms in 95% of them.
+
+**Known limits**
+
+- Moving was tested only between hosts on one computer. Several computers need
+  a shared file system for the disks.
+- Snapshots and migrations are not encrypted. Use only a network you trust.
+- Some long tests of the design document were not done, such as 1,000 moves in
+  a row, and moving databases under load. See
+  [milestone 7](doc/m7-live-migration.md).
+- After the update, run `sudo vmm network down` and `sudo vmm network up` once.
 
 ## v0.2: disk, network and commands (27 December 2026)
 

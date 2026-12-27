@@ -6,7 +6,7 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.2, and milestone 7 of 12. It runs several VMs in the
+**Status:** v0.3, milestone 7 of 12. It runs several VMs in the
 background, with disks and a network. It can save them to a file, and move them
 to another host while they run. They run complete systems such as Debian, or a
 small 64-bit OS written from scratch to test the hypervisor. Detecting sick
