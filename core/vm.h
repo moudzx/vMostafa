@@ -43,6 +43,10 @@ struct vm {
     unsigned        device_count;                   /* order of addresses  */
     enum guest_type guest;
     uint32_t        pci_address; /* what the guest wants to know about PCI */
+    bool            incoming;    /* it arrives from another host: do not   */
+                                 /* use its disks and network yet          */
+    bool            logging;     /* remember which memory was changed      */
+    uint64_t       *changed;     /* by our devices, one bit for each page  */
     unsigned long   exits;       /* VM exits handled by this process       */
 };
 
@@ -56,6 +60,26 @@ unsigned vm_device_irq(unsigned index);
 int   vm_set_cpuid(struct vm *vm, const struct kvm_cpuid_entry2 *entries,
                    uint32_t count);
 void *vm_guest_ptr(struct vm *vm, uint64_t address, uint64_t length);
+
+/*
+ * Live migration has to know which pages change. KVM notices what the guest
+ * writes, but not what our own devices write. So after every write to guest
+ * memory, a device has to call vm_wrote, while it holds its lock.
+ */
+#define VM_PAGE 4096u
+static inline void vm_wrote(struct vm *vm, const void *start, size_t size)
+{
+    if (!__atomic_load_n(&vm->logging, __ATOMIC_RELAXED) || size == 0)
+        return;
+    uint64_t at = (uint64_t)((const uint8_t *)start - vm->ram);
+    for (uint64_t p = at / VM_PAGE; p <= (at + size - 1) / VM_PAGE; p++)
+        __atomic_fetch_or(&vm->changed[p / 64], 1ull << (p % 64),
+                          __ATOMIC_RELEASE);
+}
+int   vm_log_changes(struct vm *vm, bool on);
+/* Add the pages that changed since the last call to "pages". */
+int   vm_take_changes(struct vm *vm, uint64_t *pages);
+size_t vm_bitmap_words(const struct vm *vm);
 
 /* boot.c: 64-bit kernels, both our test OS and Linux */
 int   boot_kernel(struct vm *vm, const char *kernel, const char *initrd,
@@ -102,12 +126,16 @@ bool  vcpu_was_stopped(void);
 void  vcpu_pause(void);          /* returns when the guest has stopped */
 void  vcpu_resume(void);
 bool  vcpu_is_paused(void);
+void  vcpu_start_paused(void);   /* before vcpu_run */
+void  vcpu_slow_down(unsigned percent);          /* 0: full speed again */
 bool  vcpu_has_stopped(void);    /* paused, and really not running     */
 uint64_t vcpu_time_ns(void);     /* CPU time that the guest used       */
 void  vcpu_dump(struct vm *vm);
 
-/* vm.c: error messages. Both return -1, so callers can return them. */
+/* vm.c: error messages. The first two return -1, so callers can return them. */
 int   error_errno(const char *what);
 int   error_msg(const char *format, ...) __attribute__((format(printf, 1, 2)));
+bool error_silent(bool on);      /* only remember them. Returns the old value */
+const char *error_last(void);    /* the last message */
 
 #endif

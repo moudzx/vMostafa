@@ -6,11 +6,12 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.2, and milestone 6 of 12. It runs several VMs in the
-background, with disks and a network, and can save them to a file and continue
-them later. They run complete systems such as Debian, or a small 64-bit OS
-written from scratch to test the hypervisor. Detecting sick hosts and moving
-VMs are not built yet. See [what is new](CHANGELOG.md).
+**Status:** v0.2, and milestone 7 of 12. It runs several VMs in the
+background, with disks and a network. It can save them to a file, and move them
+to another host while they run. They run complete systems such as Debian, or a
+small 64-bit OS written from scratch to test the hypervisor. Detecting sick
+hosts is not built yet, and moving VMs was only tested between hosts on one
+computer. See [what is new](CHANGELOG.md).
 
 ![A web page, served from inside a VM](doc/images/website.png)
 
@@ -86,6 +87,10 @@ sudo ./vmm network up            # once after each start of the computer
 | `vmm stop NAME [--force]` | Turn it off |
 | `vmm snapshot NAME FILE [--stop]` | Save it with a copy of its disks. With `--stop`: turn it off, no copies. |
 | `vmm restore FILE [--name NAME] [--no-net]` | Continue a saved VM |
+| `vmm migrate NAME --to HOST` | Move a running VM to another host |
+| `vmm hosts` | Show all hosts, and where each VM is |
+| `vmm host start`, `stop` or `status` | Let this host send and receive VMs |
+| `vmm controller start`, `stop` or `status` | The service that remembers where each VM is |
 | `vmm delete NAME [--yes] [--disks]` | Forget it. Disk images are kept, unless `--disks` is given. |
 | `vmm network up`, `down` or `status` | Prepare the network. `up` and `down` need `sudo`. |
 
@@ -113,6 +118,23 @@ it would not be safe.
 Without `--stop`, the VM goes on, and its disks are copied. A snapshot
 contains the memory of the guest, including passwords. More in
 [milestone 6](doc/m6-snapshots.md).
+
+### Moving a running VM
+
+One computer can play two hosts, each with its own folder:
+
+```bash
+./vmm controller start
+./vmm host start --name A
+VMM_HOME=~/hostB ./vmm host start --name B
+./vmm run --name web
+./vmm migrate web --to B                # it goes on running
+./vmm hosts
+```
+
+Connections to the VM stay open. Whatever fails on the way, it never runs
+twice. How that works, and what is not safe yet, is in
+[milestone 7](doc/m7-live-migration.md).
 
 ### A complete Debian
 
@@ -207,6 +229,7 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 - [Milestone 5: Network and command line](doc/m5-network-and-commands.md).
   It describes the version tagged `m5`.
 - [Milestone 6: Snapshots](doc/m6-snapshots.md)
+- [Milestone 7: Live migration](doc/m7-live-migration.md)
 - [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
@@ -232,6 +255,8 @@ The screenshots were taken in an emulated test machine.
 | `core/disk.c` | The virtual disk |
 | `core/net.c` | The virtual network card |
 | `core/state.c` | Saves and restores a VM |
+| `core/migrate.c`, `core/stream.c` | Move a running VM |
+| `core/fault.c` | Breaks something on purpose, for tests only |
 | `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |

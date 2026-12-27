@@ -11,8 +11,8 @@ GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
 GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
                -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
-CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c
-CLI_SRC    := $(wildcard cli/*.c) common/json.c common/saved.c
+CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c common/cluster.c
+CLI_SRC    := $(wildcard cli/*.c) common/json.c common/saved.c common/cluster.c
 HEADERS    := $(wildcard core/*.h cli/*.h common/*.h) include/vmm_abi.h
 TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/interrupts.c testos/memory.c testos/virtio.c \
@@ -68,13 +68,15 @@ disk.img:
 guest:
 	bash guest/build.sh
 
-test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked
+test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
+      build/faults/vmm-run build/faults/vmm
 	bash tests/m1.sh
 	bash tests/m2.sh
 	bash tests/m3.sh
 	bash tests/m4.sh
 	bash tests/m5.sh
 	bash tests/m6.sh
+	bash tests/m7.sh
 
 # A small program that runs in the VM and on the host, to test the network.
 build/netcheck: tests/netcheck.c | build
@@ -112,6 +114,15 @@ build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
 build/vmm-checked: $(CLI_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
 	      -fno-sanitize-recover=all -o $@ $(CLI_SRC)
+
+# A hypervisor that can be broken at exact points. Only for the tests.
+build/faults/vmm-run: $(CORE_SRC) $(HEADERS) | build
+	mkdir -p build/faults
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -DVMM_FAULTS -pthread -o $@ $(CORE_SRC)
+
+build/faults/vmm: vmm | build
+	mkdir -p build/faults
+	cp vmm $@
 
 fuzz: all build/vmm-run-checked build/vmm-checked build/damage
 	bash tests/fuzz.sh $(MINUTES)

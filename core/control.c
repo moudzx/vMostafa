@@ -8,7 +8,9 @@
 #define _GNU_SOURCE
 #include "control.h"
 #include "disk.h"
+#include "fault.h"
 #include "json.h"
+#include "migrate.h"
 #include "net.h"
 #include "state.h"
 
@@ -46,6 +48,8 @@ static struct {
         char file[4096];
         bool stop;
     } save;
+    struct migrate_request migrate;
+    bool      migrating, moved, arriving;            /* also atomic */
 
     pthread_mutex_t lock;                /* protects the console          */
     int       log_fd, console_fd;
@@ -102,6 +106,7 @@ static int open_log(bool keep)
 void control_console_output(const void *data, size_t size)
 {
     pthread_mutex_lock(&control.lock);
+    fault_witness(data, size);
     if (control.log_size > MOST_LOG) {
         close(control.log_fd);
         renameat(control.folder_fd, CONTROL_CONSOLE,
@@ -233,6 +238,35 @@ static void *stop_guest(void *unused)
     return NULL;
 }
 
+void control_set_arriving(bool arriving)
+{
+    __atomic_store_n(&control.arriving, arriving, __ATOMIC_SEQ_CST);
+}
+
+uint8_t *control_console_tail(size_t most, size_t *size)
+{
+    pthread_mutex_lock(&control.lock);
+    uint64_t start = control.log_size > most ? control.log_size - most : 0;
+    uint8_t *data = malloc(most);
+    ssize_t n = data && control.log_fd >= 0
+                    ? pread(control.log_fd, data, most, (off_t)start) : -1;
+    pthread_mutex_unlock(&control.lock);
+    if (n <= 0) {
+        free(data);
+        return NULL;
+    }
+    *size = (size_t)n;
+    return data;
+}
+
+void control_console_restore(const void *data, size_t size)
+{
+    pthread_mutex_lock(&control.lock);
+    if (control.log_fd >= 0 && write_all(control.log_fd, data, size))
+        control.log_size += size;
+    pthread_mutex_unlock(&control.lock);
+}
+
 /* ---- Saving the VM ------------------------------------------------------- */
 
 static bool is_saving(void)
@@ -292,6 +326,47 @@ static void *save_vm(void *unused)
     return NULL;
 }
 
+/* ---- Moving the VM to another host ---------------------------------------- */
+
+static uint64_t progress(const uint64_t *field)
+{
+    return __atomic_load_n(field, __ATOMIC_RELAXED);
+}
+
+static void *move_vm(void *unused)
+{
+    (void)unused;
+    int fd = control.save.client_fd;
+    char *config = read_config();
+    const char *error = config ? migrate_out(control.vm, &control.migrate,
+                                             config)
+                               : "the configuration cannot be read";
+    free(config);
+    bool gave_up = !error && vcpu_was_stopped();
+    if (gave_up)
+        error = "the VM was stopped";
+    if (error)
+        error_msg("the VM was not moved: %s", error);
+    /* It runs on the other host now, so this copy ends. */
+    if (!error)
+        control.moved = true;
+    __atomic_store_n(&control.migrating, false, __ATOMIC_SEQ_CST);
+    if (error)
+        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+    if (error)
+        dprintf(fd, "{\"ok\": false, \"error\": \"%s\"}\n", error);
+    else
+        dprintf(fd, "{\"ok\": true, \"rounds\": %llu, \"bytes\": %llu, "
+                    "\"paused_us\": %llu}\n",
+                (unsigned long long)progress(&migrate_progress.rounds),
+                (unsigned long long)progress(&migrate_progress.sent_bytes),
+                (unsigned long long)progress(&migrate_progress.paused_us));
+    close(fd);
+    if (control.moved)
+        vcpu_request_stop();
+    return NULL;
+}
+
 /* ---- Commands ------------------------------------------------------------ */
 
 static void reply(int fd, const char *error, FILE *body, char **text)
@@ -330,6 +405,9 @@ static void reply_status(int fd)
     }
     bool first = false;                  /* "ok" is already there */
     json_text(f, &first, "state", control.stop_thread_running ? "stopping"
+                                  : control.arriving ? "arriving"
+                                  : control.moved ? "moved"
+                                  : control.migrating ? "migrating"
                                   : is_saving() ? "saving"
                                   : vcpu_is_paused() ? "paused" : "running");
     json_number(f, &first, "pid", getpid());
@@ -339,6 +417,16 @@ static void reply_status(int fd)
     json_number(f, &first, "resident_kb", resident_kb());
     json_number(f, &first, "exits",
                 (long long)__atomic_load_n(&vm->exits, __ATOMIC_RELAXED));
+    if (control.migrating) {
+        json_number(f, &first, "rounds",
+                    (long long)progress(&migrate_progress.rounds));
+        json_number(f, &first, "sent_bytes",
+                    (long long)progress(&migrate_progress.sent_bytes));
+        json_number(f, &first, "left_bytes",
+                    (long long)progress(&migrate_progress.left_bytes));
+        json_number(f, &first, "slowed_by",
+                    (long long)progress(&migrate_progress.slowed_by));
+    }
     uint64_t in = 0, out = 0;
     for (unsigned i = 0; i < vm->disk_count; i++) {
         uint64_t a, b;
@@ -379,6 +467,42 @@ static bool read_line(int fd, char *line, size_t size)
     return false;
 }
 
+/* Saving and moving take long, so they have a thread of their own. It gets
+ * the connection too. */
+static bool start_thread(int fd, void *(*function)(void *))
+{
+    if (control.save_thread_running)         /* an older one, long done */
+        pthread_join(control.save_thread, NULL);
+    control.save.client_fd = fd;
+    __atomic_store_n(&control.saving, true, __ATOMIC_SEQ_CST);
+    control.save_thread_running =
+        pthread_create(&control.save_thread, NULL, function, NULL) == 0;
+    if (!control.save_thread_running) {
+        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+        reply(fd, "cannot start a thread", NULL, NULL);
+    }
+    return control.save_thread_running;
+}
+
+static bool start_moving(int fd, const char *line)
+{
+    struct migrate_request *m = &control.migrate;
+    memset(m, 0, sizeof *m);
+    if (!json_get_text(line, "cluster", m->cluster, sizeof m->cluster) ||
+        !json_get_text(line, "to", m->to, sizeof m->to) ||
+        !json_get_number(line, "vm", &m->vm) ||
+        !json_get_number(line, "pause_ms", &m->pause_ms) ||
+        !json_get_number(line, "speed_mb", &m->speed_mb)) {
+        reply(fd, "this is not a command", NULL, NULL);
+        return false;
+    }
+    __atomic_store_n(&control.migrating, true, __ATOMIC_SEQ_CST);
+    bool started = start_thread(fd, move_vm);
+    if (!started)
+        __atomic_store_n(&control.migrating, false, __ATOMIC_SEQ_CST);
+    return started;
+}
+
 static bool start_saving(int fd, const char *line)
 {
     long long stop = 0;
@@ -389,18 +513,8 @@ static bool start_saving(int fd, const char *line)
         return false;
     }
     json_get_number(line, "stop", &stop);
-    if (control.save_thread_running)         /* an older one, long done */
-        pthread_join(control.save_thread, NULL);
-    control.save.client_fd = fd;
     control.save.stop = stop;
-    __atomic_store_n(&control.saving, true, __ATOMIC_SEQ_CST);
-    control.save_thread_running =
-        pthread_create(&control.save_thread, NULL, save_vm, NULL) == 0;
-    if (!control.save_thread_running) {
-        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
-        reply(fd, "cannot start a thread", NULL, NULL);
-    }
-    return control.save_thread_running;
+    return start_thread(fd, save_vm);
 }
 
 /* Returns true if the connection must stay open: somebody else has it now. */
@@ -423,8 +537,11 @@ static bool handle_client(int fd)
     if (strcmp(command, "status") == 0) {
         reply_status(fd);
     } else if (strcmp(command, "kill") == 0) {
+        migrate_cancel();
         vcpu_request_stop();
         reply(fd, NULL, NULL, NULL);
+    } else if (control.arriving) {
+        reply(fd, "the VM is still arriving from another host", NULL, NULL);
     } else if (strcmp(command, "console") == 0) {
         if (control.console_fd >= 0) {
             reply(fd, "another console is open", NULL, NULL);
@@ -435,10 +552,19 @@ static bool handle_client(int fd)
         return true;
     } else if (stopping) {
         reply(fd, "the VM is stopping", NULL, NULL);
+    } else if (strcmp(command, "cancel-migration") == 0) {
+        if (control.migrating)
+            migrate_cancel();
+        reply(fd, control.migrating ? NULL : "the VM is not moving", NULL,
+              NULL);
+    } else if (control.migrating || control.moved) {
+        reply(fd, "the VM is moving to another host", NULL, NULL);
     } else if (is_saving()) {
         reply(fd, "the VM is being saved", NULL, NULL);
     } else if (strcmp(command, "snapshot") == 0) {
         return start_saving(fd, line);
+    } else if (strcmp(command, "migrate") == 0) {
+        return start_moving(fd, line);
     } else if (strcmp(command, "pause") == 0) {
         vcpu_pause();
         reply(fd, NULL, NULL, NULL);
@@ -575,7 +701,7 @@ void control_finish(int result)
     }
     bool stopped = control.stop_thread_running || vcpu_was_stopped();
     dprintf(fd, "{\"result\": \"%s\"}\n",
-            stopped ? "stopped" : result == 0 ? "finished" : "failed");
+            control.moved ? "moved" : stopped ? "stopped" : result == 0 ? "finished" : "failed");
     close(fd);
 }
 

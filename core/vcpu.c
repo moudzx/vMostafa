@@ -119,6 +119,13 @@ void vcpu_pause(void)
     pthread_mutex_unlock(&pause_lock);
 }
 
+/* A VM that was paused arrives paused. The first signal stops it. */
+void vcpu_start_paused(void)
+{
+    __atomic_store_n(&pause_requested, true, __ATOMIC_SEQ_CST);
+    active_run->immediate_exit = 1;
+}
+
 void vcpu_resume(void)
 {
     __atomic_store_n(&pause_requested, false, __ATOMIC_SEQ_CST);
@@ -185,6 +192,9 @@ static struct {
 } limit;
 static clockid_t cpu_clock;              /* CPU time of the vCPU thread      */
 
+static int64_t  own_share;               /* what the user asked for          */
+static unsigned slowed_by;               /* percent, atomic                  */
+
 static int64_t read_clock(clockid_t clock)
 {
     struct timespec t = { 0, 0 };
@@ -199,8 +209,6 @@ uint64_t vcpu_time_ns(void)
 
 static int limit_create(unsigned percent)
 {
-    if (percent == 0 || percent >= 100)
-        return 0;
     struct sigevent event;
     memset(&event, 0, sizeof event);
     event.sigev_notify = SIGEV_THREAD_ID;
@@ -208,7 +216,9 @@ static int limit_create(unsigned percent)
     event._sigev_un._tid = (pid_t)syscall(SYS_gettid);
     if (timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &limit.timer) < 0)
         return error_errno("timer_create");
-    limit.share = limit.left = PERIOD_NS * percent / 100;
+    if (percent > 0 && percent < 100)
+        own_share = PERIOD_NS * percent / 100;
+    limit.share = limit.left = own_share;
     return 0;
 }
 
@@ -230,6 +240,20 @@ static void limit_update(void)
 /* Called after each signal: wait if the share is used up. */
 static void limit_apply(void)
 {
+    unsigned slower = __atomic_load_n(&slowed_by, __ATOMIC_SEQ_CST);
+    int64_t share = own_share;
+    if (slower > 0)
+        share = (own_share ? own_share : PERIOD_NS) * (100 - slower) / 100;
+    if (limit.share == 0 && share > 0) {     /* it starts now */
+        limit.left = share;
+        limit.used = read_clock(CLOCK_THREAD_CPUTIME_ID);
+        limit.period_end = read_clock(CLOCK_MONOTONIC) + PERIOD_NS;
+    }
+    if (limit.share > 0 && share == 0) {
+        static const struct itimerspec never;
+        timer_settime(limit.timer, 0, &never, NULL);
+    }
+    limit.share = share;
     if (limit.share == 0)
         return;
     limit_update();
@@ -244,6 +268,14 @@ static void limit_apply(void)
     struct itimerspec when = { .it_value = { 0, left } };
     if (timer_settime(limit.timer, 0, &when, NULL) < 0)
         error_errno("timer_settime");
+}
+
+/* When memory changes faster than it can be sent to another host, the guest
+ * has to become slower for a moment. */
+void vcpu_slow_down(unsigned percent)
+{
+    __atomic_store_n(&slowed_by, percent, __ATOMIC_SEQ_CST);
+    pthread_kill(active_thread, SIGUSR1);
 }
 
 /* ---- Preparing ----------------------------------------------------------- */
@@ -324,6 +356,7 @@ static enum action handle_hypercall(struct vm *vm, uint32_t address)
 
     memcpy((uint8_t *)shared + offsetof(struct vmm_hypercall, result),
            &result, sizeof result);
+    vm_wrote(vm, shared, sizeof *shared);
     return KEEP_RUNNING;
 }
 

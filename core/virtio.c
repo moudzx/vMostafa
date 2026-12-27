@@ -192,6 +192,7 @@ void virtio_fill(struct virtio_device *dev, struct virtio_queue *q,
         &used(dev, q)->ring[(uint16_t)(q->next_used + offset) % q->size];
     __atomic_store_n(&entry->id, head, __ATOMIC_RELAXED);
     __atomic_store_n(&entry->len, written, __ATOMIC_RELAXED);
+    vm_wrote(dev->vm, entry, sizeof *entry);
 }
 
 /* Show the guest the next "count" answers. */
@@ -201,6 +202,7 @@ void virtio_publish(struct virtio_device *dev, struct virtio_queue *q,
     q->next_used = (uint16_t)(q->next_used + count);
     /* "Release": the guest sees the entries before it sees the new index. */
     __atomic_store_n(&used(dev, q)->idx, q->next_used, __ATOMIC_RELEASE);
+    vm_wrote(dev->vm, used(dev, q), 4);      /* flags and index */
 }
 
 /* Tell the guest that a request is done, and how much we wrote for it. */
@@ -246,9 +248,11 @@ void virtio_ignore(struct virtio_device *dev, struct virtio_queue *q)
     if (!q->listening || !q->ready || !virtio_running(dev) || dev->frozen)
         return;
     q->listening = false;
-    if (!virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX))
+    if (!virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX)) {
         __atomic_store_n(&used(dev, q)->flags, VRING_USED_F_NO_NOTIFY,
                          __ATOMIC_RELAXED);
+        vm_wrote(dev->vm, used(dev, q), 4);
+    }
 }
 
 /*
@@ -267,6 +271,8 @@ bool virtio_listen(struct virtio_device *dev, struct virtio_queue *q)
                          __ATOMIC_RELAXED);
     else
         __atomic_store_n(&u->flags, 0, __ATOMIC_RELAXED);
+    vm_wrote(dev->vm, u, 4);
+    vm_wrote(dev->vm, &u->ring[q->size], 2);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return __atomic_load_n(&available(dev, q)->idx, __ATOMIC_ACQUIRE) !=
            q->last_seen;
@@ -483,6 +489,12 @@ static void look_again(struct virtio_device *dev)
             error_errno("eventfd_write");
 }
 
+void virtio_barrier(struct virtio_device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    pthread_mutex_unlock(&dev->lock);
+}
+
 void virtio_thaw(struct virtio_device *dev)
 {
     pthread_mutex_lock(&dev->lock);
@@ -564,7 +576,9 @@ void virtio_continue(struct virtio_device *dev)
 {
     pthread_mutex_lock(&dev->lock);
     dev->frozen = false;
-    if (virtio_running(dev) && dev->started)
+    if (virtio_running(dev) && dev->continued)
+        dev->continued(dev);
+    else if (virtio_running(dev) && dev->started)
         dev->started(dev);
     if (__atomic_load_n(&dev->interrupt_status, __ATOMIC_SEQ_CST) &&
         eventfd_write(dev->irq_fd, 1) < 0)

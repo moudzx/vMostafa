@@ -1,5 +1,6 @@
 /* Creating and destroying a virtual machine. */
 #define _GNU_SOURCE
+#include "virtio.h"
 #include "vm.h"
 #include "disk.h"
 #include "net.h"
@@ -27,15 +28,39 @@
 
 _Static_assert(MAX_DEVICES == VIRTIO_MOST, "every device has an address");
 
+/* Another host may want to know what went wrong here. */
+static __thread char last_error[256];
+static __thread bool silent;
+
+/* For this thread only */
+bool error_silent(bool on)
+{
+    bool before = silent;
+    silent = on;
+    return before;
+}
+
+const char *error_last(void)
+{
+    return last_error;
+}
+
 int error_errno(const char *what)
 {
-    fprintf(stderr, "vmm-run: %s: %s\n", what, strerror(errno));
+    snprintf(last_error, sizeof last_error, "%s: %s", what, strerror(errno));
+    if (!silent)
+        fprintf(stderr, "vmm-run: %s\n", last_error);
     return -1;
 }
 
 int error_msg(const char *format, ...)
 {
     va_list args;
+    va_start(args, format);
+    vsnprintf(last_error, sizeof last_error, format, args);
+    va_end(args);
+    if (silent)
+        return -1;
     va_start(args, format);
     fputs("vmm-run: ", stderr);
     vfprintf(stderr, format, args);
@@ -80,6 +105,68 @@ static int open_kvm(struct vm *vm)
     return 0;
 }
 
+static int register_memory(struct vm *vm, bool log)
+{
+    struct kvm_userspace_memory_region region = {
+        .slot            = 0,
+        .flags           = log ? KVM_MEM_LOG_DIRTY_PAGES : 0,
+        .guest_phys_addr = 0,
+        .memory_size     = vm->ram_size,
+        .userspace_addr  = (uint64_t)(uintptr_t)vm->ram,
+    };
+    if (ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0)
+        return error_errno("KVM_SET_USER_MEMORY_REGION");
+    return 0;
+}
+
+size_t vm_bitmap_words(const struct vm *vm)
+{
+    return (size_t)((vm->ram_size / VM_PAGE + 63) / 64);
+}
+
+/* From now on, remember every page that changes, or stop doing that. */
+int vm_log_changes(struct vm *vm, bool on)
+{
+    if (on && !vm->changed) {
+        vm->changed = calloc(vm_bitmap_words(vm), sizeof *vm->changed);
+        if (!vm->changed)
+            return error_errno("calloc");
+    }
+    if (on)
+        memset(vm->changed, 0, vm_bitmap_words(vm) * sizeof *vm->changed);
+    /* The CPU's thread writes the results of hypercalls. While it is paused,
+     * it cannot miss the change of this flag. */
+    bool was_paused = vcpu_is_paused();
+    vcpu_pause();
+    __atomic_store_n(&vm->logging, on, __ATOMIC_SEQ_CST);
+    int result = register_memory(vm, on);
+    if (!was_paused)
+        vcpu_resume();
+    /* The same for the devices: whoever holds a lock now may not have seen
+     * the flag. Afterwards, everybody has. */
+    for (unsigned i = 0; i < vm->device_count; i++)
+        virtio_barrier(vm->devices[i]);
+    return result;
+}
+
+int vm_take_changes(struct vm *vm, uint64_t *pages)
+{
+    size_t words = vm_bitmap_words(vm);
+    uint64_t *log = calloc(words, sizeof *log);
+    if (!log)
+        return error_errno("calloc");
+    struct kvm_dirty_log request = { .slot = 0, .dirty_bitmap = log };
+    if (ioctl(vm->vm_fd, KVM_GET_DIRTY_LOG, &request) < 0) {
+        free(log);
+        return error_errno("KVM_GET_DIRTY_LOG");
+    }
+    for (size_t i = 0; i < words; i++)
+        pages[i] |= log[i] |
+                    __atomic_exchange_n(&vm->changed[i], 0, __ATOMIC_ACQ_REL);
+    free(log);
+    return 0;
+}
+
 static int create_memory(struct vm *vm, uint64_t ram_size)
 {
     /* First reserve the whole range without any access, then open the middle.
@@ -95,16 +182,7 @@ static int create_memory(struct vm *vm, uint64_t ram_size)
     /* Linux provides the pages only when the guest first touches them. */
     if (mprotect(ram, ram_size, PROT_READ | PROT_WRITE) < 0)
         return error_errno("cannot allocate guest memory");
-
-    struct kvm_userspace_memory_region region = {
-        .slot            = 0,
-        .guest_phys_addr = 0,
-        .memory_size     = ram_size,
-        .userspace_addr  = (uint64_t)(uintptr_t)ram,
-    };
-    if (ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0)
-        return error_errno("KVM_SET_USER_MEMORY_REGION");
-    return 0;
+    return register_memory(vm, false);
 }
 
 /* KVM itself provides the interrupt controllers and the timer chip. */
@@ -385,6 +463,7 @@ void vm_destroy(struct vm *vm)
         net_destroy(vm->net);
     serial_destroy(vm);
     free(vm->cpuid);
+    free(vm->changed);
     if (vm->run)
         munmap(vm->run, vm->run_size);
     if (vm->vcpu_fd >= 0)

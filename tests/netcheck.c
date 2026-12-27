@@ -5,12 +5,15 @@
  *   netcheck tcp HOST PORT MB        send and receive this much, all compared
  *   netcheck udp HOST PORT COUNT     send packets of many sizes, and compare
  *                                    what comes back
+ *   netcheck gap HOST PORT           the longest time without an answer
+ *   netcheck dirty MB MB_PER_SECOND  change memory, forever
  *
  * Exit code: 0 everything was correct, 1 something was not
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -175,6 +178,77 @@ static int check_udp(int fd, unsigned long count)
     return wrong == 0 && lost <= count / 100 && in_a_row < 20 ? 0 : 1;
 }
 
+/* ---- For live migration --------------------------------------------------- */
+
+static double seconds_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* Send a packet every millisecond, and find the longest time without an
+ * answer. An answer that comes twice would mean that two copies run. */
+static volatile sig_atomic_t enough;
+static void on_term(int number) { (void)number; enough = 1; }
+
+static int measure_gap(int fd)
+{
+    uint64_t next = 0, highest = 0, twice = 0, answers = 0;
+    double last = seconds_now(), longest = 0;
+    struct sigaction action = { .sa_handler = on_term };
+    sigaction(SIGTERM, &action, NULL);
+    while (!enough) {
+        next++;
+        if (send(fd, &next, sizeof next, MSG_DONTWAIT) < 0) {
+            /* While the cable moves, that is normal. */
+        }
+        double until = seconds_now() + 0.001;
+        for (;;) {
+            /* Sleep until an answer comes, or until it is time to send. */
+            struct pollfd wait = { .fd = fd, .events = POLLIN };
+            double left = until - seconds_now();
+            if (left <= 0)
+                break;
+            struct timespec most = { 0, (long)(left * 1e9) };
+            uint64_t number;
+            if (ppoll(&wait, 1, &most, NULL) <= 0)
+                continue;
+            if (recv(fd, &number, sizeof number, MSG_DONTWAIT) != sizeof number)
+                continue;
+            double now = seconds_now();
+            if (now - last > longest)
+                longest = now - last;
+            last = now;
+            twice += number == highest;
+            highest = number > highest ? number : highest;
+            answers++;
+        }
+    }
+    printf("gap %.1f ms, %llu answers, %llu twice\n", longest * 1000,
+           (unsigned long long)answers, (unsigned long long)twice);
+    return answers == 0 || twice > 0;
+}
+
+/* Change some megabytes of memory at a certain speed, forever. */
+static void make_dirty(size_t mb, double mb_per_second)
+{
+    size_t pages = mb * 256;
+    volatile uint64_t *area = malloc(pages * 4096);
+    if (!area)
+        die("malloc");
+    for (size_t p = 0; p < pages; p++)
+        area[p * 512] = p + 1;
+    puts("netcheck: dirty");
+    fflush(stdout);
+    double start = seconds_now();
+    for (uint64_t done = 0; ; done++) {
+        area[done % pages * 512]++;
+        while ((double)done / 256 > (seconds_now() - start) * mb_per_second)
+            usleep(1000);
+    }
+}
+
 /* ---- Start --------------------------------------------------------------- */
 
 static int open_socket(int type, const char *host, const char *port)
@@ -250,7 +324,13 @@ int main(int argc, char **argv)
     if (argc == 5 && strcmp(argv[1], "udp") == 0)
         return check_udp(open_socket(SOCK_DGRAM, argv[2], argv[3]),
                          strtoul(argv[4], NULL, 10));
+    if (argc == 4 && strcmp(argv[1], "gap") == 0)
+        return measure_gap(open_socket(SOCK_DGRAM, argv[2], argv[3]));
+    if (argc == 4 && strcmp(argv[1], "dirty") == 0)
+        make_dirty(strtoul(argv[2], NULL, 10), atof(argv[3]));
     fprintf(stderr, "usage: netcheck server PORT\n"
+                    "       netcheck gap HOST PORT, until it gets SIGTERM\n"
+                    "       netcheck dirty MB MB_PER_SECOND\n"
                     "       netcheck tcp|udp HOST PORT AMOUNT\n");
     return 2;
 }

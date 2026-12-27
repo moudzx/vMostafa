@@ -1,6 +1,7 @@
 /*
  * vmm: creates and controls virtual machines. Each VM is one vmm-run process
- * in the background. There is no central service that could fail.
+ * in the background. They need no central service. Only moving VMs between
+ * hosts does.
  */
 #include "cli.h"
 
@@ -29,6 +30,13 @@ static const struct {
       "Continue a saved VM" },
     { "delete", command_delete, "NAME [--yes] [--disks]",
       "Forget a VM. Its disk images are kept, unless --disks is given" },
+    { "migrate", command_migrate, "NAME --to HOST [OPTIONS]",
+      "Move a running VM to another host. See below" },
+    { "hosts", command_hosts, "", "Show all hosts, and where each VM is" },
+    { "host", command_host, "start|stop|status|run [OPTIONS]",
+      "Let this host send and receive VMs. See below" },
+    { "controller", command_controller, "start|stop|status|run [--listen IP:PORT]",
+      "The service that remembers where each VM is" },
     { "network", command_network, "up|down|status",
       "Prepare the network for VMs. up and down need sudo" },
 };
@@ -55,6 +63,18 @@ static void print_help(FILE *f)
         "  --no-net           no network card\n"
         "  --cmd TEXT         extra text for the kernel's command line\n"
         "  --console          open the console after the start\n"
+        "\n"
+        "Options of migrate:\n"
+        "  --pause MS         longest pause that is fine (default 200)\n"
+        "  --speed MB         most megabytes per second (default: no limit)\n"
+        "  --cancel           stop a migration that is going on\n"
+        "\n"
+        "Options of host start, only needed the first time:\n"
+        "  --name NAME        name of this host\n"
+        "  --controller IP:PORT  (default 127.0.0.1:7700)\n"
+        "  --key FILE         the controller's key (default: of this computer)\n"
+        "  --listen IP        address for other hosts (default 127.0.0.1)\n"
+        "  --mem SIZE         most memory for all VMs (default: no limit)\n"
         "\n"
         "Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found,\n"
         "            4 refused, because it would not be safe\n", f);

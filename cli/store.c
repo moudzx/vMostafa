@@ -54,7 +54,7 @@ bool store_name_is_valid(const char *name)
                         "0123456789-_") == length;
 }
 
-static int make_folders(char *path)
+int store_make_folders(char *path)
 {
     for (char *p = path + 1; *p; p++) {
         if (*p != '/')
@@ -85,7 +85,7 @@ int store_open(void)
         length = snprintf(home, sizeof home, "%s/.local/share/vmm", user);
     if (length < 0 || (size_t)length >= sizeof home || home[0] != '/')
         return fail(EXIT_FAILED, "the folder for VMs must be a full path");
-    if (make_folders(home) < 0)
+    if (store_make_folders(home) < 0)
         return fail(EXIT_FAILED, "cannot create %s: %s", home,
                     strerror(errno));
     return 0;
@@ -169,6 +169,7 @@ int store_save(const struct vm_config *c)
     json_number(f, &first, "cpu", c->cpu);
     json_number(f, &first, "network", c->network);
     json_text(f, &first, "command", c->command);
+    json_number(f, &first, "vm_id", c->vm_id);
     fputs("}\n", f);
     bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = fclose(f) == 0 && ok;
@@ -209,6 +210,9 @@ bool store_parse(const char *text, struct vm_config *c)
     long long identity = number;
     if (ok && json_get_number(text, "identity", &identity))
         ok = identity >= 1 && identity <= MOST_VMS;
+    long long id = 0;
+    json_get_number(text, "vm_id", &id);
+    c->vm_id = id > 0 ? id : 0;
     c->number = (unsigned)number;
     c->identity = (unsigned)identity;
     c->disk_count = (unsigned)disks;
@@ -237,6 +241,7 @@ int store_remove(const char *name)
     static const char *const files[] = {
         CONFIG, CONFIG ".new", CONTROL_SOCKET, CONTROL_LOCK, CONTROL_CONSOLE,
         CONTROL_CONSOLE ".1", CONTROL_RESULT, "messages.log",
+        STORE_ARRIVING,
     };
     char path[PATH_MAX];
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {

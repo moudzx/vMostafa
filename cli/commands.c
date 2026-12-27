@@ -1,6 +1,7 @@
 /* The commands of vmm, except those for the network. */
 #define _GNU_SOURCE
 #include "cli.h"
+#include "cluster.h"
 #include "control.h"
 #include "json.h"
 #include "saved.h"
@@ -95,19 +96,12 @@ static void print_messages(const char *name)
     free(text);
 }
 
-/* How a VM is continued instead of started */
-struct restore {
-    const char *file;
-    bool        has_net;                 /* the saved VM has a network card */
-    bool        plugged;                 /* connect it                      */
-};
-
 /* Start vmm-run in the background and wait until the guest runs. "restore"
  * is NULL for a normal start. */
-static int start_vm(const struct vm_config *c, const struct restore *restore)
+int start_vm(const struct vm_config *c, const struct restore *restore)
 {
     char program[PATH_MAX], folder[PATH_MAX], messages[PATH_MAX];
-    char disks[MOST_DISKS][PATH_MAX + 4], net[64], cpu[8], command[2048];
+    char cluster[PATH_MAX], disks[MOST_DISKS][PATH_MAX + 4], net[80], cpu[8], command[2048];
     const char *argv[40];
     unsigned n = 0;
 
@@ -126,8 +120,19 @@ static int start_vm(const struct vm_config *c, const struct restore *restore)
     snprintf(cpu, sizeof cpu, "%u", c->cpu);
 
     argv[n++] = program;
-    argv[n++] = restore ? "--restore" : "--kernel";
-    argv[n++] = restore ? restore->file : c->kernel;
+    bool arrives = restore && !restore->file;
+    if (arrives) {
+        char file[PATH_MAX];
+        store_file(".", CLUSTER_FILE, file);
+        snprintf(cluster, sizeof cluster, "%s", file);
+        argv[n++] = "--incoming";
+        argv[n++] = "4";
+        argv[n++] = "--cluster";
+        argv[n++] = cluster;
+    } else {
+        argv[n++] = restore ? "--restore" : "--kernel";
+        argv[n++] = restore ? restore->file : c->kernel;
+    }
     if (c->initrd[0] && !restore) {
         argv[n++] = "--initrd";
         argv[n++] = c->initrd;
@@ -139,8 +144,9 @@ static int start_vm(const struct vm_config *c, const struct restore *restore)
         argv[n++] = disks[i];
     }
     if (network) {
-        char tap[32];
-        snprintf(tap, sizeof tap, NET_TAP "%u", c->number);
+        char tap[48];
+        snprintf(tap, sizeof tap, NET_TAP "%u+" NET_TAP "%u", c->number,
+                 c->number + MOST_VMS);
         snprintf(net, sizeof net, "%s,02:76:6d:00:00:%02x",
                  restore && !restore->plugged ? "none" : tap,
                  NET_FIRST + c->identity);
@@ -176,11 +182,14 @@ static int start_vm(const struct vm_config *c, const struct restore *restore)
             _exit(127);
         /* First move the pipe out of the way of the numbers we need. */
         int pipe_end = fcntl(ready[1], F_DUPFD, 10);
+        int incoming = arrives ? fcntl(restore->incoming_fd, F_DUPFD, 10) : -1;
         dup2(null, 0);
         dup2(null, 1);
         dup2(log, 2);
         dup2(pipe_end, 3);
-        close_range(4, ~0u, 0);
+        if (arrives)
+            dup2(incoming, 4);
+        close_range(arrives ? 5 : 4, ~0u, 0);
         if (chdir("/") < 0)
             _exit(127);
         execv(program, (char *const *)argv);
@@ -360,11 +369,14 @@ int command_run(int argc, char **argv)
     c.number = c.identity = free_number();
     if (c.number == 0)
         return fail(EXIT_FAILED, "there can be at most %d VMs", MOST_VMS);
-    if ((result = store_save(&c)))
+    if ((result = cluster_register(&c, 0)))
         return result;
-    result = start_vm(&c, NULL);
+    result = store_save(&c);
+    if (result == 0)
+        result = start_vm(&c, NULL);
     if (result) {
         store_remove(c.name);            /* leave nothing behind */
+        cluster_forget(&c);
         return result == EXIT_USAGE ? EXIT_FAILED : result;
     }
     report_start(&c);
@@ -412,6 +424,8 @@ int command_start(int argc, char **argv)
         return result;
     if (store_is_running(c.name))
         return fail(EXIT_REFUSED, "'%s' is already running", c.name);
+    if ((result = cluster_claim(&c)))
+        return result;
     /* A restored copy may have had the address of its original. Now that it
      * starts from the beginning, it gets one of its own. */
     if (c.identity != c.number) {
@@ -674,6 +688,14 @@ int command_restore(int argc, char **argv)
     }
     if (!own_number && (c->number = free_number()) == 0)
         return fail(EXIT_FAILED, "there can be at most %d VMs", MOST_VMS);
+    /* In a cluster, the controller has to agree. */
+    c->vm_id = same ? old.vm_id : 0;
+    if (same)
+        result = cluster_claim(c);
+    else
+        result = cluster_register(c, plugged ? c->number : 0);
+    if (result)
+        return result;
 
     unsigned made = 0;
     for (; made < c->disk_count && result == 0; made++) {
@@ -691,11 +713,13 @@ int command_restore(int argc, char **argv)
     if (result == 0)
         result = store_save(c);
     if (result == 0) {
-        const struct restore restore = { path, info.has_net, plugged };
+        const struct restore restore = { path, -1, info.has_net, plugged };
         result = start_vm(c, &restore);
         if (result && !same)
             store_remove(c->name);
     }
+    if (result && !same)
+        cluster_forget(c);
     if (result) {                        /* leave nothing behind */
         for (unsigned i = 0; i < made; i++)
             if (info.disk[i].copied)
@@ -1041,6 +1065,8 @@ int command_delete(int argc, char **argv)
             strcmp(answer, "yes\n") != 0)
             return fail(EXIT_REFUSED, "nothing was deleted");
     }
+    if ((result = cluster_forget(&c)))
+        return result;
     for (unsigned i = 0; disks && i < c.disk_count; i++)
         if (unlink(c.disk[i]) < 0 && errno != ENOENT)
             return fail(EXIT_FAILED, "cannot delete %s: %s", c.disk[i],

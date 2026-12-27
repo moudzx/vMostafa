@@ -22,6 +22,7 @@
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -47,6 +48,7 @@ struct disk {
     struct virtio_blk_config config;
     bool     read_only;
     uint64_t size;                       /* bytes */
+    char     path[256];                  /* for messages */
     int      fd;                         /* through the host's cache */
     int      direct_fd;                  /* around it, or -1         */
     uint32_t alignment;                  /* that direct_fd needs     */
@@ -73,6 +75,10 @@ static void finish(struct disk *d, struct request *r, uint8_t status)
     if (status == VIRTIO_BLK_S_OK && r->type == VIRTIO_BLK_T_OUT)
         d->written_bytes += r->bytes;
     *r->status = status;
+    vm_wrote(d->dev.vm, r->status, 1);
+    /* Also after an error: a part may have arrived. */
+    for (unsigned i = 0; r->type != VIRTIO_BLK_T_OUT && i < r->pieces; i++)
+        vm_wrote(d->dev.vm, r->data[i].iov_base, r->data[i].iov_len);
     r->busy = false;
     virtio_give(&d->dev, &d->dev.queues[0], r->chain.head, written);
 }
@@ -422,6 +428,16 @@ static void open_direct(struct disk *d, const char *path, int mode)
     }
 }
 
+/* Two VMs that write to one disk would destroy its file system. */
+static int take_lock(struct disk *d)
+{
+    if (flock(d->fd, (d->read_only ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0)
+        return 0;
+    if (errno == EWOULDBLOCK)
+        return error_msg("the disk is in use by another VM: %s", d->path);
+    return error_errno("flock");
+}
+
 static int open_image(struct disk *d, const char *path)
 {
     int mode = d->read_only ? O_RDONLY : O_RDWR;
@@ -435,12 +451,10 @@ static int open_image(struct disk *d, const char *path)
     if (!S_ISREG(st.st_mode) && !S_ISBLK(st.st_mode))
         return error_msg("the disk is not a file or block device: %s", path);
 
-    /* Two VMs that write to one disk would destroy its file system. */
-    if (flock(d->fd, (d->read_only ? LOCK_SH : LOCK_EX) | LOCK_NB) < 0) {
-        if (errno == EWOULDBLOCK)
-            return error_msg("the disk is in use by another VM: %s", path);
-        return error_errno("flock");
-    }
+    /* When a VM arrives from another host, its old copy has the lock. */
+    snprintf(d->path, sizeof d->path, "%s", path);
+    if (!d->dev.vm->incoming && take_lock(d) < 0)
+        return -1;
 
     off_t size = lseek(d->fd, 0, SEEK_END);
     if (size < 0)
@@ -542,9 +556,24 @@ bool disk_is_read_only(const struct disk *d)
     return d->read_only;
 }
 
+uint64_t disk_size(const struct disk *d)
+{
+    return d->size;
+}
+
 int disk_file(const struct disk *d)
 {
     return d->fd;
+}
+
+int disk_lock(struct disk *d)
+{
+    return take_lock(d);
+}
+
+void disk_unlock(struct disk *d)
+{
+    flock(d->fd, LOCK_UN);
 }
 
 int disk_describe(struct disk *d, struct saved_disk *info)

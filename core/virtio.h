@@ -60,6 +60,8 @@ struct virtio_device {
 
     /* Called with the lock held. */
     void (*started)(struct virtio_device *dev);
+    /* The guest goes on after a restore. NULL: the same as started. */
+    void (*continued)(struct virtio_device *dev);
     void (*finish_all)(struct virtio_device *dev);  /* wait for requests  */
     /* What a device has to save beyond the common part. May be NULL. */
     void (*save)(struct virtio_device *dev, struct state_buffer *b);
@@ -80,6 +82,7 @@ void virtio_thaw(struct virtio_device *dev);
 void virtio_save(struct virtio_device *dev, struct state_buffer *b);
 bool virtio_load(struct virtio_device *dev, struct state_cursor *c);
 void virtio_continue(struct virtio_device *dev);     /* after everything */
+void virtio_barrier(struct virtio_device *dev);      /* see vm_log_changes */
 
 /* All of these need the lock. */
 bool virtio_running(const struct virtio_device *dev);

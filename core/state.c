@@ -136,6 +136,7 @@ static bool save_vcpu(struct vm *vm, struct state_buffer *b)
     struct kvm_lapic_state lapic;
     struct kvm_vcpu_events events;
     struct kvm_debugregs debug;
+    memset(&mp, 0, sizeof mp);
     memset(&xcrs, 0, sizeof xcrs);
     memset(&debug, 0, sizeof debug);
 
@@ -216,7 +217,7 @@ static bool set_tsc(struct vm *vm, uint64_t wanted)
     return ioctl(vm->vcpu_fd, KVM_SET_DEVICE_ATTR, &attribute) == 0;
 }
 
-static bool load_msrs(struct vm *vm, struct state_cursor *c)
+static bool load_msrs(struct vm *vm, struct state_cursor *c, uint64_t away_ns)
 {
     uint32_t count;
     uint64_t tsc = 0, deadline = 0;
@@ -239,6 +240,10 @@ static bool load_msrs(struct vm *vm, struct state_cursor *c)
             return false;
         }
     }
+    /* The time that passed since the VM was saved, if it shall notice it */
+    int khz = ioctl(vm->vcpu_fd, KVM_GET_TSC_KHZ, 0);
+    if (khz > 0)
+        tsc += away_ns * (uint64_t)khz / 1000000;
     /* The deadline is a value of the counter, so it comes last. */
     return set_tsc(vm, tsc) &&
            (deadline == 0 || set_msr(vm, MSR_TSC_DEADLINE, deadline));
@@ -246,7 +251,7 @@ static bool load_msrs(struct vm *vm, struct state_cursor *c)
 
 /* The order matters. The local APIC, for example, has to come before the
  * MSRs, or a timer that is already set would be lost. */
-static bool load_vcpu(struct vm *vm, struct state_cursor *c)
+static bool load_vcpu(struct vm *vm, struct state_cursor *c, uint64_t away_ns)
 {
     struct kvm_mp_state mp;
     struct kvm_regs regs;
@@ -282,7 +287,7 @@ static bool load_vcpu(struct vm *vm, struct state_cursor *c)
               KVM(vm->vcpu_fd, KVM_SET_XSAVE, xsave) &&
               KVM(vm->vcpu_fd, KVM_SET_XCRS, &xcrs) &&
               KVM(vm->vcpu_fd, KVM_SET_LAPIC, &lapic) &&
-              load_msrs(vm, c) &&
+              load_msrs(vm, c, away_ns) &&
               KVM(vm->vcpu_fd, KVM_SET_VCPU_EVENTS, &events) &&
               KVM(vm->vcpu_fd, KVM_SET_DEBUGREGS, &debug);
     free(xsave);
@@ -346,6 +351,49 @@ static int write_buffer(struct saved_writer *w, enum saved_type type,
     return result;
 }
 
+bool state_save_config(struct vm *vm, struct state_buffer *b)
+{
+    struct saved_config c = {
+        .ram_size = vm->ram_size, .guest = vm->guest,
+        .device_count = vm->device_count, .pci_address = vm->pci_address,
+        .tsc_khz = (uint32_t)ioctl(vm->vcpu_fd, KVM_GET_TSC_KHZ, 0),
+        .cpuid_count = vm->cpuid->nent,
+    };
+    state_put(b, &c, sizeof c);
+    state_put(b, vm->cpuid->entries,
+              c.cpuid_count * sizeof vm->cpuid->entries[0]);
+    return !b->failed;
+}
+
+const char *state_save_machine(struct vm *vm, state_emit *emit, void *context)
+{
+    struct state_buffer b;
+    const char *error;
+    memset(&b, 0, sizeof b);
+
+    if (!save_vcpu(vm, &b)) {
+        free(b.data);
+        return "cannot read the state of the CPU";
+    }
+    if ((error = emit(context, SAVED_VCPU, &b)))
+        return error;
+    if (!save_platform(vm, &b)) {
+        free(b.data);
+        return "cannot read the state of the interrupt chips";
+    }
+    if ((error = emit(context, SAVED_PLATFORM, &b)))
+        return error;
+    serial_save(vm, &b);
+    if ((error = emit(context, SAVED_SERIAL, &b)))
+        return error;
+    for (unsigned i = 0; i < vm->device_count; i++) {
+        virtio_save(vm->devices[i], &b);
+        if ((error = emit(context, SAVED_DEVICE, &b)))
+            return error;
+    }
+    return NULL;
+}
+
 /* Pages of zeros are left out, because new memory is zero anyway. */
 static int write_memory(struct vm *vm, struct saved_writer *w)
 {
@@ -387,6 +435,13 @@ static const char *copy_disk(struct vm *vm, unsigned index, const char *file,
     return NULL;
 }
 
+static const char *write_part(void *context, enum saved_type type,
+                              struct state_buffer *b)
+{
+    struct saved_writer *w = context;
+    return write_buffer(w, type, b) < 0 ? w->error : NULL;
+}
+
 static const char *save_everything(struct vm *vm, struct saved_writer *w,
                                    const char *file, bool copy_disks,
                                    const char *config, unsigned *copies)
@@ -402,15 +457,7 @@ static const char *save_everything(struct vm *vm, struct saved_writer *w,
             return w->error;
     }
 
-    struct saved_config c = {
-        .ram_size = vm->ram_size, .guest = vm->guest,
-        .device_count = vm->device_count, .pci_address = vm->pci_address,
-        .tsc_khz = (uint32_t)ioctl(vm->vcpu_fd, KVM_GET_TSC_KHZ, 0),
-        .cpuid_count = vm->cpuid->nent,
-    };
-    state_put(&b, &c, sizeof c);
-    state_put(&b, vm->cpuid->entries,
-              c.cpuid_count * sizeof vm->cpuid->entries[0]);
+    state_save_config(vm, &b);
     if (write_buffer(w, SAVED_CONFIG, &b) < 0)
         return w->error;
 
@@ -431,27 +478,9 @@ static const char *save_everything(struct vm *vm, struct saved_writer *w,
 
     if (write_memory(vm, w) < 0)
         return w->error;
-
-    if (!save_vcpu(vm, &b)) {
-        free(b.data);
-        return "cannot read the state of the CPU";
-    }
-    if (write_buffer(w, SAVED_VCPU, &b) < 0)
-        return w->error;
-    if (!save_platform(vm, &b)) {
-        free(b.data);
-        return "cannot read the state of the interrupt chips";
-    }
-    if (write_buffer(w, SAVED_PLATFORM, &b) < 0)
-        return w->error;
-    serial_save(vm, &b);
-    if (write_buffer(w, SAVED_SERIAL, &b) < 0)
-        return w->error;
-    for (unsigned i = 0; i < vm->device_count; i++) {
-        virtio_save(vm->devices[i], &b);
-        if (write_buffer(w, SAVED_DEVICE, &b) < 0)
-            return w->error;
-    }
+    const char *error = state_save_machine(vm, write_part, w);
+    if (error)
+        return error;
     if (saved_write_end(w) < 0)
         return w->error;
     return fsync(w->fd) < 0 ? strerror(errno) : NULL;
@@ -631,112 +660,120 @@ static int load_memory(struct vm *vm, struct saved_reader *r, uint64_t *next)
     return 0;
 }
 
-int state_load(struct vm *vm, struct saved_reader *r)
+/* Load one section. The parts for KVM are kept until everything is there.
+ * "data" belongs to this function from now on. */
+bool state_load_part(struct vm *vm, struct state_loader *l, uint32_t type,
+                     uint8_t *data, size_t size)
 {
-    uint8_t *vcpu = NULL, *platform = NULL;
-    size_t vcpu_size = 0, platform_size = 0;
-    uint64_t next_page = 0, clock = 0;
-    unsigned devices = 0;
-    bool config = false, disks = false, serial = false;
-    int result = -1;
+    struct state_cursor c = { data, size };
+    bool ok = l->config || type == SAVED_CONFIG;     /* it must be first */
+    bool complained = false;
+    if (type == SAVED_CONFIG && !l->config) {
+        l->config = true;
+        complained = load_config(vm, &c) < 0;
+    } else if (type == SAVED_DISKS && !l->disks) {
+        l->disks = true;
+        complained = check_disks(vm, &c) < 0;
+    } else if (type == SAVED_SERIAL && !l->serial) {
+        l->serial = true;
+        ok = ok && serial_load(vm, &c);
+    } else if (type == SAVED_DEVICE && l->devices < vm->device_count) {
+        ok = ok && virtio_load(vm->devices[l->devices++], &c);
+    } else if (type == SAVED_VCPU && !l->vcpu) {
+        l->vcpu = data;
+        l->vcpu_size = size;
+        data = NULL;
+    } else if (type == SAVED_PLATFORM && !l->platform) {
+        l->platform = data;
+        l->platform_size = size;
+        data = NULL;
+    } else {
+        ok = false;
+    }
+    free(data);
+    if (!ok && !complained)
+        refuse(NULL);
+    return ok && !complained;
+}
 
+/* Is it complete? Then give it to KVM. The guest does not run yet. */
+int state_load_end(struct vm *vm, struct state_loader *l)
+{
+    if (!l->vcpu || !l->platform || !l->config || !l->disks || !l->serial ||
+        l->devices != vm->device_count)
+        return refuse("parts are missing");
+
+    struct state_cursor c = { l->platform, l->platform_size };
+    uint64_t clock = 0;
+    if (!load_platform(vm, &c, &clock) || c.left != 0)
+        return refuse("the state of the interrupt chips is not valid");
+    c = (struct state_cursor){ l->vcpu, l->vcpu_size };
+    if (!load_vcpu(vm, &c, l->away_ns) || c.left != 0)
+        return refuse("the state of the CPU is not valid");
+    struct kvm_clock_data data;
+    memset(&data, 0, sizeof data);
+    data.clock = clock + l->away_ns;
+    return KVM(vm->vm_fd, KVM_SET_CLOCK, &data) ? 0 : -1;
+}
+
+void state_load_free(struct state_loader *l)
+{
+    free(l->vcpu);
+    free(l->platform);
+    memset(l, 0, sizeof *l);
+}
+
+/* The guest runs in a moment. Only now may the devices do anything. */
+void state_continue(struct vm *vm)
+{
+    /* So Linux does not think that its CPU was stuck. */
+    ioctl(vm->vcpu_fd, KVM_KVMCLOCK_CTRL, 0);
+    serial_continue(vm);
+    for (unsigned i = 0; i < vm->device_count; i++)
+        virtio_continue(vm->devices[i]);
+}
+
+static int load_file(struct vm *vm, struct saved_reader *r,
+                     struct state_loader *l)
+{
+    uint64_t next_page = 0;
     for (;;) {
-        if (saved_next(r) < 0) {
-            refuse(r->error);
-            goto out;
-        }
+        if (saved_next(r) < 0)
+            return refuse(r->error);
         uint32_t type = r->section.type;
         if (type == SAVED_END)
             break;
         if (type == SAVED_MEMORY) {
-            if (!config || load_memory(vm, r, &next_page) < 0)
-                goto out;
+            if (!l->config || load_memory(vm, r, &next_page) < 0)
+                return -1;
             continue;
         }
-        bool known = type >= SAVED_CONFIG && type <= SAVED_DEVICE;
-        if (!known) {
-            if (r->section.flags & SAVED_REQUIRED) {
-                refuse("the file is from a newer version of vmm");
-                goto out;
-            }
-            if (saved_skip(r) < 0) {
-                refuse(r->error);
-                goto out;
-            }
+        if (type < SAVED_CONFIG || type > SAVED_DEVICE) {
+            if (r->section.flags & SAVED_REQUIRED)
+                return refuse("the file is from a newer version of vmm");
+            if (saved_skip(r) < 0)
+                return refuse(r->error);
             continue;
         }
         uint8_t *data = read_section(r);
-        if (!data) {
-            refuse(r->error);
-            goto out;
-        }
-        struct state_cursor c = { data, (size_t)r->section.length };
-        bool ok = config || type == SAVED_CONFIG;    /* it must be first */
-        bool complained = false;
-        if (type == SAVED_CONFIG && !config) {
-            config = true;
-            complained = load_config(vm, &c) < 0;
-        } else if (type == SAVED_DISKS && !disks) {
-            disks = true;
-            complained = check_disks(vm, &c) < 0;
-        } else if (type == SAVED_SERIAL && !serial) {
-            serial = true;
-            ok = ok && serial_load(vm, &c);
-        } else if (type == SAVED_DEVICE && devices < vm->device_count) {
-            ok = ok && virtio_load(vm->devices[devices++], &c);
-        } else if (type == SAVED_VCPU && !vcpu) {
-            /* Kept until the end, when the memory is complete. */
-            vcpu = data;
-            vcpu_size = c.left;
-            data = NULL;
-        } else if (type == SAVED_PLATFORM && !platform) {
-            platform = data;
-            platform_size = c.left;
-            data = NULL;
-        } else {
-            ok = false;
-        }
-        free(data);
-        if (!ok && !complained)
-            refuse(NULL);
-        if (!ok || complained)
-            goto out;
+        if (!data)
+            return refuse(r->error);
+        if (!state_load_part(vm, l, type, data, (size_t)r->section.length))
+            return -1;
     }
-    if (saved_check_end(r) < 0) {
-        refuse(r->error);
-        goto out;
-    }
-    if (!vcpu || !platform || !config || !disks || !serial ||
-        devices != vm->device_count) {
-        refuse("parts of the file are missing");
-        goto out;
-    }
+    if (saved_check_end(r) < 0)
+        return refuse(r->error);
+    /* Everything in the file is correct. */
+    return state_load_end(vm, l);
+}
 
-    /* Everything in the file is correct. Now give it to KVM. */
-    struct state_cursor c = { platform, platform_size };
-    if (!load_platform(vm, &c, &clock) || c.left != 0) {
-        refuse("the state of the interrupt chips is not valid");
-        goto out;
-    }
-    c = (struct state_cursor){ vcpu, vcpu_size };
-    if (!load_vcpu(vm, &c) || c.left != 0) {
-        refuse("the state of the CPU is not valid");
-        goto out;
-    }
-    struct kvm_clock_data data;
-    memset(&data, 0, sizeof data);
-    data.clock = clock;
-    if (!KVM(vm->vm_fd, KVM_SET_CLOCK, &data))
-        goto out;
-    /* So Linux does not think that its CPU was stuck. */
-    ioctl(vm->vcpu_fd, KVM_KVMCLOCK_CTRL, 0);
-
-    serial_continue(vm);
-    for (unsigned i = 0; i < vm->device_count; i++)
-        virtio_continue(vm->devices[i]);
-    result = 0;
-out:
-    free(vcpu);
-    free(platform);
+int state_load(struct vm *vm, struct saved_reader *r)
+{
+    struct state_loader loader;
+    memset(&loader, 0, sizeof loader);
+    int result = load_file(vm, r, &loader);
+    state_load_free(&loader);
+    if (result == 0)
+        state_continue(vm);
     return result;
 }

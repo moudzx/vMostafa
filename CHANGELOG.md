@@ -5,6 +5,8 @@
 **New**
 
 - `vmm snapshot` saves a running VM to a file, and `vmm restore` continues it.
+- `vmm migrate` moves a running VM to another host. A controller makes sure
+  that it never runs twice. New commands: `controller`, `host` and `hosts`.
 
 **Fixed**
 

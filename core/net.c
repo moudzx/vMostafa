@@ -21,10 +21,13 @@
 #include <net/if.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #define QUEUE_RECEIVE  0
@@ -37,7 +40,12 @@
 struct net {
     struct virtio_device dev;                /* first: we cast between them */
     struct virtio_net_config config;
+    char      tap[2 * IF_NAMESIZE];          /* one name, or two with a "+". */
+                                             /* "none": no cable plugged in */
+    char      used_tap[IF_NAMESIZE];
     int       tap_fd, stop_fd;
+    bool      unplug;                        /* the thread shall close it   */
+    pthread_cond_t unplugged;
     pthread_t thread;
     bool      thread_running;
     bool      waiting;                       /* the guest has no buffer free */
@@ -150,6 +158,7 @@ static enum delivery deliver(struct net *n)
             if (buffers == 0 && done <= field && done + size >= field + 2)
                 count_field = (uint8_t *)iov->iov_base + (field - done);
             memcpy(iov->iov_base, n->packet + done, size);
+            vm_wrote(n->dev.vm, iov->iov_base, size);
             done += size;
         }
         if (buffers == 0 && !count_field) {
@@ -163,6 +172,7 @@ static enum delivery deliver(struct net *n)
 
     uint16_t count = (uint16_t)buffers;
     memcpy(count_field, &count, sizeof count);
+    vm_wrote(n->dev.vm, count_field, sizeof count);
     for (unsigned i = 0; i < buffers; i++)
         virtio_fill(&n->dev, q, i, used[i].head, used[i].bytes);
     virtio_publish(&n->dev, q, buffers);     /* all of them at once */
@@ -265,6 +275,14 @@ static void *net_thread(void *argument)
             n->waiting = true;
 
         pthread_mutex_lock(&n->dev.lock);
+        if (n->unplug) {
+            /* Only this thread waits for the TAP, so only it can close it
+             * for good. */
+            close(n->tap_fd);
+            n->tap_fd = -1;
+            n->unplug = false;
+            pthread_cond_broadcast(&n->unplugged);
+        }
         if (send_more)
             send_more = send_all(n);
         if (receive_more)
@@ -273,8 +291,9 @@ static void *net_thread(void *argument)
     }
 }
 
-/* The driver is ready. Tell the TAP what kind of packets it understands. */
-static void started(struct virtio_device *dev)
+/* Tell the TAP what kind of packets the driver understands, and look at the
+ * queues. */
+static void continued(struct virtio_device *dev)
 {
     struct net *n = (struct net *)dev;
     unsigned offload = 0;
@@ -287,15 +306,21 @@ static void started(struct virtio_device *dev)
     }
     if (n->tap_fd >= 0 && ioctl(n->tap_fd, TUNSETOFFLOAD, offload) < 0)
         error_errno("TUNSETOFFLOAD");
+    for (unsigned i = 0; i < 2; i++)
+        if (eventfd_write(dev->queues[i].notify_fd, 1) < 0)
+            error_errno("eventfd_write");
+}
 
+/* The driver is ready. */
+static void started(struct virtio_device *dev)
+{
+    struct net *n = (struct net *)dev;
+    continued(dev);
     /* Packets from before are old, and may be of the wrong kind. */
     n->pending = 0;
     for (unsigned i = 0; n->tap_fd >= 0 && i < 2000; i++)
         if (read(n->tap_fd, n->packet, sizeof n->packet) < 0 && errno != EINTR)
             break;
-    for (unsigned i = 0; i < 2; i++)
-        if (eventfd_write(dev->queues[i].notify_fd, 1) < 0)
-            error_errno("eventfd_write");
 }
 
 /* ---- Saving and loading --------------------------------------------------- */
@@ -328,15 +353,10 @@ static bool load(struct virtio_device *dev, struct state_cursor *c)
 
 /* ---- Create and destroy -------------------------------------------------- */
 
-static int open_tap(struct net *n, const char *name)
+static int open_one_tap(struct net *n, const char *name)
 {
-    if (strcmp(name, "none") == 0)
-        return 0;                            /* the cable is not plugged in */
     struct ifreq request;
     memset(&request, 0, sizeof request);
-    if (strlen(name) >= sizeof request.ifr_name)
-        return error_msg("the name of the network interface is too long: %s",
-                         name);
     n->tap_fd = open("/dev/net/tun", O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (n->tap_fd < 0)
         return error_errno("cannot open /dev/net/tun");
@@ -358,7 +378,114 @@ static int open_tap(struct net *n, const char *name)
     if (ioctl(n->tap_fd, TUNSETVNETHDRSZ, &size) < 0 ||
         ioctl(n->tap_fd, TUNSETVNETLE, &little) < 0)
         return error_errno("cannot prepare the network interface");
+    snprintf(n->used_tap, sizeof n->used_tap, "%s", name);
     return 0;
+}
+
+static int try_tap(struct net *n, const char *name, bool quiet)
+{
+    bool before = error_silent(quiet || n->dev.vm->incoming);
+    int result = open_one_tap(n, name);
+    error_silent(before);
+    if (result < 0 && n->tap_fd >= 0) {
+        close(n->tap_fd);
+        n->tap_fd = -1;
+    }
+    return result;
+}
+
+static int open_tap(struct net *n)
+{
+    if (strcmp(n->tap, "none") == 0)
+        return 0;                            /* the cable is not plugged in */
+    char first[sizeof n->tap];
+    strcpy(first, n->tap);
+    char *second = strchr(first, '+');
+    if (second)
+        *second++ = '\0';
+    if (strlen(first) >= IF_NAMESIZE ||
+        (second && strlen(second) >= IF_NAMESIZE))
+        return error_msg("the name of the network interface is too long: %s",
+                         n->tap);
+    /* If both fail, the reason of the first one is the interesting one. */
+    if (second && (try_tap(n, first, true) == 0 ||
+                   try_tap(n, second, true) == 0))
+        return 0;
+    return try_tap(n, first, false);
+}
+
+/* ---- Moving to another host ---------------------------------------------- */
+
+void net_unplug(struct net *n)
+{
+    pthread_mutex_lock(&n->dev.lock);
+    if (n->tap_fd >= 0) {
+        n->unplug = true;
+        if (eventfd_write(n->dev.queues[QUEUE_SEND].notify_fd, 1) < 0)
+            error_errno("eventfd_write");
+        while (n->unplug)
+            pthread_cond_wait(&n->unplugged, &n->dev.lock);
+    }
+    pthread_mutex_unlock(&n->dev.lock);
+}
+
+int net_plug(struct net *n)
+{
+    pthread_mutex_lock(&n->dev.lock);
+    int result = n->tap_fd < 0 ? open_tap(n) : 0;
+    if (result == 0 && virtio_running(&n->dev))
+        continued(&n->dev);
+    pthread_mutex_unlock(&n->dev.lock);
+    return result;
+}
+
+bool net_is_plugged(const struct net *n)
+{
+    return strcmp(n->tap, "none") != 0;
+}
+
+bool net_has_cable(const struct net *n)
+{
+    return n->tap_fd >= 0;
+}
+
+/* Linux may need up to a second to notice that a cable is plugged in. Before
+ * that, the bridge ignores it. */
+void net_wait_for_link(struct net *n)
+{
+    struct ifreq request;
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    memset(&request, 0, sizeof request);
+    strcpy(request.ifr_name, n->used_tap);
+    for (unsigned i = 0; fd >= 0 && n->tap_fd >= 0 && i < 150; i++) {
+        if (ioctl(fd, SIOCGIFFLAGS, &request) < 0 ||
+            (request.ifr_flags & IFF_RUNNING))
+            break;
+        nanosleep(&(struct timespec){ .tv_nsec = 10000000 }, NULL);
+    }
+    if (fd >= 0)
+        close(fd);
+}
+
+/* The bridges remember behind which cable each address is. So send something
+ * from here: a request that asks for nothing (RARP). */
+void net_announce(struct net *n)
+{
+    struct {
+        struct virtio_net_hdr_v1 header;
+        uint8_t to[6], from[6], type[2];
+        uint8_t fixed[8], sender[6], sender_ip[4], target[6], target_ip[4];
+        uint8_t padding[18];
+    } p;
+    memset(&p, 0, sizeof p);
+    memset(p.to, 0xFF, sizeof p.to);
+    memcpy(p.from, n->config.mac, 6);
+    memcpy(p.type, "\x80\x35", 2);
+    memcpy(p.fixed, "\0\1\x08\0\6\4\0\3", 8);
+    memcpy(p.sender, n->config.mac, 6);
+    memcpy(p.target, n->config.mac, 6);
+    if (n->tap_fd >= 0 && write(n->tap_fd, &p, sizeof p) < 0)
+        error_errno("cannot announce the VM in the network");
 }
 
 struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
@@ -370,8 +497,15 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
         return NULL;
     }
     n->tap_fd = n->stop_fd = -1;
+    pthread_cond_init(&n->unplugged, NULL);
     memcpy(n->config.mac, mac, 6);
     n->config.status = strcmp(tap, "none") == 0 ? 0 : VIRTIO_NET_S_LINK_UP;
+    if (strlen(tap) >= sizeof n->tap) {
+        error_msg("the name of the network interface is too long: %s", tap);
+        free(n);
+        return NULL;
+    }
+    strcpy(n->tap, tap);
     n->dev.id = 1;                           /* a network card */
     n->dev.address = address;
     n->dev.irq = irq;
@@ -379,6 +513,7 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
     n->dev.config = &n->config;
     n->dev.config_size = sizeof n->config;
     n->dev.started = started;
+    n->dev.continued = continued;
     n->dev.save = save;
     n->dev.load = load;
     n->dev.features = 1ull << VIRTIO_F_VERSION_1 |
@@ -393,7 +528,12 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
                       1ull << VIRTIO_NET_F_GUEST_TSO4 |
                       1ull << VIRTIO_NET_F_GUEST_TSO6;
 
-    if (virtio_create(&n->dev, vm) < 0 || open_tap(n, tap) < 0)
+    /* When a VM arrives from another host, its old copy may have the only
+     * TAP. Then it comes later. */
+    error_silent(vm->incoming);
+    int opened = virtio_create(&n->dev, vm) < 0 ? -2 : open_tap(n);
+    error_silent(false);
+    if (opened == -2 || (opened < 0 && !vm->incoming))
         goto failed;
     n->stop_fd = eventfd(0, EFD_CLOEXEC);
     if (n->stop_fd < 0) {

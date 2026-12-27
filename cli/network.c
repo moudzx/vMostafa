@@ -203,7 +203,7 @@ static void take_down(void)
     for (unsigned i = 0; i < RULES; i++)
         while (change_rule("-D", i, true))
             ;
-    for (unsigned i = 1; i <= MOST_VMS; i++)
+    for (unsigned i = 1; i <= MOST_TAPS; i++)
         used += (size_t)snprintf(batch + used, sizeof batch - used,
                                  "link del " NET_TAP "%u\n", i);
     snprintf(batch + used, sizeof batch - used, "link del " NET_BRIDGE "\n");
@@ -236,7 +236,7 @@ static int network_up(void)
         "link add " NET_BRIDGE " address 02:76:6d:00:00:01 type bridge\n"
         "addr add " NET_PREFIX "1/24 dev " NET_BRIDGE "\n"
         "link set " NET_BRIDGE " up\n");
-    for (unsigned i = 1; i <= MOST_VMS; i++)
+    for (unsigned i = 1; i <= MOST_TAPS; i++)
         used += (size_t)snprintf(batch + used, sizeof batch - used,
             "tuntap add dev " NET_TAP "%u mode tap user %lu\n"
             "link set " NET_TAP "%u master " NET_BRIDGE " up\n",
@@ -264,7 +264,7 @@ static int network_up(void)
 static int network_down(bool force)
 {
     /* Linux notices up to a second late that a VM has ended. */
-    for (unsigned i = 1; i <= MOST_VMS && !force; i++) {
+    for (unsigned i = 1; i <= MOST_TAPS && !force; i++) {
         for (unsigned wait = 0; wait < 100 && tap_is_used(i); wait++)
             nanosleep(&(struct timespec){ .tv_nsec = 20000000 }, NULL);
         if (tap_is_used(i))
@@ -289,7 +289,7 @@ int command_network(int argc, char **argv)
         return EXIT_USAGE;
     if (strcmp(argv[1], "status") == 0) {
         unsigned vms = 0;
-        for (unsigned i = 1; i <= MOST_VMS; i++)
+        for (unsigned i = 1; i <= MOST_TAPS; i++)
             vms += tap_is_used(i);
         if (!network_is_up(1))
             puts("The network is down. To start it: sudo vmm network up");

@@ -4,6 +4,7 @@
  * Exit code: 0 the guest passed, 1 something failed, 2 wrong usage
  */
 #include "control.h"
+#include "migrate.h"
 #include "state.h"
 #include "vm.h"
 
@@ -105,11 +106,22 @@ static bool parse_net(char *text, uint8_t mac[6])
     return (mac[0] & 1) == 0;            /* not a group of receivers */
 }
 
+static void report_ready(int fd)
+{
+    if (fd == 0)
+        return;
+    if (write(fd, "1", 1) != 1)
+        error_errno("cannot report that the VM is ready");
+    close(fd);
+}
+
 int main(int argc, char **argv)
 {
     static const struct option options[] = {
         { "kernel",  required_argument, NULL, 'k' },
         { "restore", required_argument, NULL, 's' },
+        { "incoming", required_argument, NULL, 'a' },
+        { "cluster", required_argument, NULL, 'l' },
         { "initrd",  required_argument, NULL, 'i' },
         { "disk",    required_argument, NULL, 'd' },
         { "net",     required_argument, NULL, 'n' },
@@ -126,7 +138,8 @@ int main(int argc, char **argv)
     uint64_t ram_size = DEFAULT_MB * MB;
     unsigned long timeout = 0, cpu = 100, ready_fd = 0;
     char *net = NULL;
-    const char *folder = NULL;
+    const char *folder = NULL, *cluster = NULL;
+    unsigned long incoming_fd = 0;
     uint8_t mac[6];
     bool kernel_options = false;
     char *disks[MAX_DISKS];
@@ -139,6 +152,13 @@ int main(int argc, char **argv)
         switch (option) {
         case 's':
             saved = optarg;
+            break;
+        case 'a':
+            if (!parse_number(optarg, 3, 1000, &end, &incoming_fd) || *end)
+                return usage(argv[0]);
+            break;
+        case 'l':
+            cluster = optarg;
             break;
         case 'k':
             kernel = optarg;
@@ -199,8 +219,10 @@ int main(int argc, char **argv)
     }
 
     const char *demo = NULL;
-    if (kernel || saved) {
-        if (optind != argc || (saved && (kernel || boot_options)))
+    if (kernel || saved || incoming_fd) {
+        if (optind != argc || (saved && (kernel || boot_options)) ||
+            (incoming_fd && (kernel || saved || boot_options || !cluster ||
+                             !folder)))
             return usage(argv[0]);
     } else {
         demo = optind < argc ? argv[optind] : "hello";
@@ -212,35 +234,55 @@ int main(int argc, char **argv)
 
     struct vm vm;
     struct saved_reader reader = { .fd = -1 };
+    static struct incoming incoming;
     int result = folder ? control_open(folder, saved != NULL) : 0;
     if (result == 0 && saved)
         result = state_open(saved, &reader, &ram_size);
+    if (result == 0 && incoming_fd) {
+        /* Whoever started us can go. The rest happens over the connection. */
+        report_ready((int)ready_fd);
+        ready_fd = 0;
+        result = migrate_in_open(&incoming, (int)incoming_fd, cluster);
+        ram_size = incoming.hello.ram_size;
+    }
     if (result < 0) {
+        if (incoming_fd)
+            migrate_in_close(&incoming, true);
         control_destroy();
         return 1;
     }
     result = vm_create(&vm, ram_size, demo != NULL);
+    vm.incoming = incoming_fd != 0;
     for (unsigned i = 0; i < disk_count && result == 0; i++)
         result = add_disk(&vm, disks[i]);
     if (result == 0 && net)
         result = vm_add_net(&vm, net, mac);
+    /* A VM that arrives can be watched and stopped while its memory comes. */
+    control_set_arriving(incoming_fd != 0);
+    if (result == 0 && incoming_fd)
+        result = vcpu_prepare(&vm, (unsigned)cpu);
+    if (result == 0 && incoming_fd)
+        result = control_start(&vm);
     if (result == 0)
         result = demo  ? demo_load(&vm, demo)
                : saved ? state_load(&vm, &reader)
+               : incoming_fd ? migrate_in_load(&incoming, &vm)
                        : boot_kernel(&vm, kernel, initrd, cmdline);
     if (reader.fd >= 0)
         close(reader.fd);
-    if (result == 0)
+    if (result == 0 && !incoming_fd)
         result = vcpu_prepare(&vm, (unsigned)cpu);
-    if (result == 0 && folder)
+    if (result == 0 && folder && !incoming_fd)
         result = control_start(&vm);
+    if (result == 0 && incoming_fd)
+        result = migrate_in_commit(&incoming, &vm);
+    if (incoming_fd)
+        migrate_in_close(&incoming, result < 0);
+    if (result == 0)
+        control_set_arriving(false);
     if (result == 0) {
         /* Whoever started us can stop waiting now. */
-        if (ready_fd) {
-            if (write((int)ready_fd, "1", 1) != 1)
-                error_errno("cannot report that the VM is ready");
-            close((int)ready_fd);
-        }
+        report_ready((int)ready_fd);
         result = vcpu_run(&vm, (unsigned)timeout);
     }
     control_finish(result);

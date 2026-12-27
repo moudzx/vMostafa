@@ -89,13 +89,31 @@ int client_ask(const char *name, const char *command, char *reply, size_t size)
     return check_reply(reply);
 }
 
+/* For commands that take long. The answer comes at the end. */
+int client_send(const char *name, const char *command, char *reply,
+                size_t size)
+{
+    int fd = client_connect(name);
+    struct timeval forever = { 0, 0 };
+    int length = (int)strlen(command);
+    bool ok = fd >= 0 &&
+              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &forever,
+                         sizeof forever) == 0 &&
+              dprintf(fd, "%s", command) == length &&
+              read_reply(fd, reply, size) == 0;
+    if (fd >= 0)
+        close(fd);
+    if (!ok)
+        return fail(EXIT_FAILED, "'%s' did not answer", name);
+    return check_reply(reply);
+}
+
 /* Save a VM. The answer comes when the file is complete. */
 int client_snapshot(const char *name, const char *file, bool stop,
                     char *reply, size_t size)
 {
     char *line = NULL;
     size_t length;
-    int fd = client_connect(name);
     FILE *f = open_memstream(&line, &length);
     if (f) {
         bool first = true;
@@ -106,18 +124,10 @@ int client_snapshot(const char *name, const char *file, bool stop,
         fputs("}\n", f);
         fclose(f);
     }
-    struct timeval forever = { 0, 0 };
-    bool ok = fd >= 0 && f && line &&
-              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &forever,
-                         sizeof forever) == 0 &&
-              dprintf(fd, "%s", line) == (int)length &&
-              read_reply(fd, reply, size) == 0;
+    int result = line ? client_send(name, line, reply, size)
+                      : fail(EXIT_FAILED, "not enough memory");
     free(line);
-    if (fd >= 0)
-        close(fd);
-    if (!ok)
-        return fail(EXIT_FAILED, "'%s' did not answer", name);
-    return check_reply(reply);
+    return result;
 }
 
 /* ---- The console --------------------------------------------------------- */

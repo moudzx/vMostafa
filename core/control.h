@@ -17,6 +17,11 @@ int  control_start(struct vm *vm);       /* accept commands from now on   */
 void control_finish(int result);         /* write down how the VM ended   */
 void control_destroy(void);
 bool control_is_active(void);
+/* While a VM arrives from another host, it takes no commands. */
+void control_set_arriving(bool arriving);
+/* The end of the console file moves with the VM. The caller frees it. */
+uint8_t *control_console_tail(size_t most, size_t *size);
+void control_console_restore(const void *data, size_t size);
 void control_console_output(const void *data, size_t size);
 
 #endif
