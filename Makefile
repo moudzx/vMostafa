@@ -20,7 +20,7 @@ TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/nettest.c testos/abuse.c testos/selftest.c \
                 testos/main.c)
 
-.PHONY: all run linux guest test fuzz install uninstall clean
+.PHONY: all run linux guest test fuzz debian test-apps compare soak install uninstall clean
 all: vmm-run vmm build/testos.bin
 
 vmm-run: $(CORE_SRC) $(HEADERS)
@@ -78,6 +78,25 @@ test: all build/netcheck
 # A small program that runs in the VM and on the host, to test the network.
 build/netcheck: tests/netcheck.c | build
 	$(CC) $(HOST_FLAGS) -O2 -static -pthread -o $@ $<
+
+# Measures disk and network, in our VMs and in those of QEMU.
+build/bench: tests/bench.c | build
+	$(CC) $(HOST_FLAGS) -O2 -static -pthread -o $@ $<
+
+# A disk image with Debian, Redis, Nginx and PostgreSQL. See guest/debian.sh.
+debian:
+	sudo --preserve-env=SIZE,PACKAGES,SSH_KEY,DISTRO,MIRROR \
+	     bash guest/debian.sh
+
+# The release tests of v0.2. They take longer than "make test".
+test-apps: all
+	bash tests/own-network.sh bash tests/apps.sh
+
+compare: all build/bench
+	bash tests/own-network.sh python3 tests/compare.py
+
+soak: all build/netcheck
+	MINUTES=$(MINUTES) bash tests/own-network.sh bash tests/soak.sh
 
 # The hypervisor with checks for memory errors, attacked for some minutes.
 MINUTES ?= 60

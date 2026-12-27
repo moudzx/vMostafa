@@ -140,16 +140,18 @@ static void *serve_udp(void *argument)
 static int check_udp(int fd, unsigned long count)
 {
     static uint64_t data[1024], answer[1024];
-    unsigned long lost = 0, wrong = 0;
+    unsigned long lost = 0, wrong = 0, in_a_row = 0;
     struct timeval limit = { .tv_usec = 500000 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    for (unsigned long i = 1; i <= count; i++) {
+    /* After 20 lost packets in a row, nobody is there. */
+    for (unsigned long i = 1; i <= count && in_a_row < 20; i++) {
         /* Some are larger than one Ethernet packet, so IP splits them. */
         size_t size = 8 + i * 61 % (i % 16 == 0 ? 8000 : 1464);
         fill(data, 1024, 7, i * 1024);
         data[0] = i;
         if (send(fd, data, size, 0) < 0) {
             lost++;
+            in_a_row++;
             usleep(10000);
             continue;
         }
@@ -157,10 +159,12 @@ static int check_udp(int fd, unsigned long count)
             ssize_t n = recv(fd, answer, sizeof answer, 0);
             if (n < 0) {
                 lost++;
+                in_a_row++;
                 break;
             }
             if (n >= 8 && answer[0] < i)
                 continue;                /* late answer to an older one */
+            in_a_row = 0;
             if ((size_t)n != size || memcmp(data, answer, size) != 0)
                 wrong++;
             break;
@@ -168,7 +172,7 @@ static int check_udp(int fd, unsigned long count)
     }
     printf("netcheck: %lu packets, %lu lost, %lu wrong\n", count, lost, wrong);
     /* UDP may lose a few packets, but never change one. */
-    return wrong == 0 && lost <= count / 100 ? 0 : 1;
+    return wrong == 0 && lost <= count / 100 && in_a_row < 20 ? 0 : 1;
 }
 
 /* ---- Start --------------------------------------------------------------- */

@@ -24,6 +24,9 @@ struct virtio_queue {
     uint64_t desc_addr, avail_addr, used_addr;
     uint16_t next_avail;             /* next request to take              */
     uint16_t next_used;              /* next answer to give               */
+    uint16_t last_seen;              /* the guest's index at the last look */
+    uint16_t last_interrupt;         /* next_used when we last decided    */
+    bool     listening;              /* the guest shall notify us         */
     int      notify_fd;              /* KVM signals this: "look at me"    */
 };
 
@@ -49,7 +52,8 @@ struct virtio_device {
     pthread_mutex_t lock;            /* protects everything below         */
     struct virtio_queue queues[VIRTIO_MAX_QUEUES];
     uint64_t        accepted;        /* features the driver chose         */
-    uint32_t        status, interrupt_status;
+    uint32_t        status;
+    uint32_t        interrupt_status;               /* atomic, no lock    */
     uint32_t        features_page, accepted_page, queue_index;
 
     /* Called with the lock held. */
@@ -78,6 +82,8 @@ void virtio_publish(struct virtio_device *dev, struct virtio_queue *q,
 bool virtio_copy_front(struct iovec **iov, unsigned *count, void *target,
                        size_t size);
 void virtio_interrupt(struct virtio_device *dev, struct virtio_queue *q);
+void virtio_ignore(struct virtio_device *dev, struct virtio_queue *q);
+bool virtio_listen(struct virtio_device *dev, struct virtio_queue *q);
 void virtio_broken(struct virtio_device *dev, const char *reason);
 
 #endif

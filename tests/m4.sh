@@ -67,6 +67,8 @@ os io_basic "$work/a.img"
 result "every kind of disk request works" "a reset works at any time"
 os "io_verify 32 $verify_mb" "$work/a.img" --timeout 14400
 result "$verify_mb MB of mixed requests, no wrong block" "0 errors, 0 wrong"
+os "io_verify 32 1000 2" "$work/a.img"
+result "the same with the older way of signaling" "0 errors, 0 wrong"
 VMM_NO_URING=1 os "io_verify 16 200" "$work/a.img"
 result "the same without io_uring" "0 errors, 0 wrong"
 os io_basic "$work/a.img,ro"

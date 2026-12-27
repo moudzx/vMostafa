@@ -138,6 +138,7 @@ static void run_io_replay(void)
 }
 static void run_io_verify(void)
 {
+    virtio_use_events = arg_or(2, 1) % 2;  /* an even seed: without them */
     need_disk();
     io_verify(arg_or(0, 16), arg_or(1, 200), arg_or(2, 1));
 }

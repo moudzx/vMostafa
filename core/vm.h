@@ -38,6 +38,7 @@ struct vm {
     struct virtio_device *devices[MAX_DEVICES];     /* all of them, in the */
     unsigned        device_count;                   /* order of addresses  */
     enum guest_type guest;
+    uint32_t        pci_address; /* what the guest wants to know about PCI */
     unsigned long   exits;       /* VM exits handled by this process       */
 };
 

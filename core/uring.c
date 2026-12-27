@@ -47,6 +47,7 @@ int uring_create(struct uring *u, unsigned entries, int event_fd)
     u->cq_head  = (uint32_t *)(cq + p.cq_off.head);
     u->cq_tail  = (uint32_t *)(cq + p.cq_off.tail);
     u->cq_mask  = (uint32_t *)(cq + p.cq_off.ring_mask);
+    u->cq_flags = p.cq_off.flags ? (uint32_t *)(cq + p.cq_off.flags) : NULL;
     u->cqes     = (struct io_uring_cqe *)(cq + p.cq_off.cqes);
     return 0;
 }
@@ -86,6 +87,15 @@ int uring_submit(struct uring *u)
         u->queued -= (unsigned)n;
     }
     return 0;
+}
+
+void uring_signal(struct uring *u, bool on)
+{
+    if (!u->cq_flags)                        /* before Linux 5.8: always on */
+        return;
+    __atomic_store_n(u->cq_flags, on ? 0 : IORING_CQ_EVENTFD_DISABLED,
+                     __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
 bool uring_result(struct uring *u, uint64_t *user_data, int32_t *result)

@@ -117,6 +117,7 @@ static void abuse_queue(const struct victim *v)
     if (random() % 8 == 0)
         used = strange_address();
     unsigned queue = (unsigned)(random() % v->queues);
+    virtio_use_events = random() % 2;
     v->start();                            /* a clean start, then ours */
     *virtio_reg(v->base, 0x030) = queue;
     *virtio_reg(v->base, 0x044) = 0;
@@ -153,6 +154,7 @@ static void abuse(const struct victim *v, uint64_t seed, uint64_t rounds)
             abuse_registers(v);
 
         /* Now behave: the device must work as if nothing had happened. */
+        virtio_use_events = random() % 2;
         if (!v->start() || !v->works(round, seed)) {
             print("ring_abuse: the device is broken after round %lu\n", round);
             finish(RESULT_FAIL);

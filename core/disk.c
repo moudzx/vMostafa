@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <linux/virtio_blk.h>
 #include <linux/virtio_config.h>
+#include <linux/virtio_ring.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -21,11 +22,13 @@
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SECTOR          512u
 #define MOST_SEGMENTS   (VIRTIO_QUEUE_SIZE - 2)  /* + header and status */
 #define MOST_BYTES      0x7FFFF000u              /* Linux's limit per call */
+#define SPIN_NS         32000                    /* see wait_for_work */
 
 /* One request, from the moment it is taken until it is answered. */
 struct request {
@@ -136,11 +139,17 @@ static void start_io(struct disk *d, struct request *r)
         sqe->fd = d->fd;
         sqe->fsync_flags = IORING_FSYNC_DATASYNC;
     } else {
-        sqe->opcode = r->type == VIRTIO_BLK_T_IN ? IORING_OP_READV
-                                                 : IORING_OP_WRITEV;
+        bool in = r->type == VIRTIO_BLK_T_IN;
+        if (r->pieces == 1) {                /* the usual case, and faster */
+            sqe->opcode = in ? IORING_OP_READ : IORING_OP_WRITE;
+            sqe->addr = (uintptr_t)r->data[0].iov_base;
+            sqe->len = (uint32_t)r->data[0].iov_len;
+        } else {
+            sqe->opcode = in ? IORING_OP_READV : IORING_OP_WRITEV;
+            sqe->addr = (uintptr_t)r->data;
+            sqe->len = r->pieces;
+        }
         sqe->fd = can_go_direct(d, r) ? d->direct_fd : d->fd;
-        sqe->addr = (uintptr_t)r->data;
-        sqe->len = r->pieces;
         sqe->off = r->offset;
         if (durable)
             sqe->rw_flags = RWF_DSYNC;
@@ -276,6 +285,39 @@ static void drain(int fd)
         ;
 }
 
+static int64_t now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+/* Do everything that can be done now. Returns false if there was nothing. */
+static bool work(struct disk *d, bool stopping)
+{
+    struct virtio_queue *q = &d->dev.queues[0];
+    uint16_t used_before = q->next_used, taken_before = q->next_avail;
+    unsigned running_before = d->running;
+
+    collect_results(d);
+    if (!stopping)
+        start_new_requests(d);
+    if (q->next_used != used_before && q->ready)
+        virtio_interrupt(&d->dev, q);
+    if (d->running == 0)
+        pthread_cond_broadcast(&d->idle);
+    return q->next_used != used_before || q->next_avail != taken_before ||
+           d->running != running_before;
+}
+
+/*
+ * Falling asleep and waking up again takes longer than a fast SSD needs for a
+ * request. So after some work, keep looking for more for a few microseconds.
+ * Meanwhile, neither the guest nor the kernel has to signal us.
+ *
+ * "spin" is how long that is worth it. It adapts: if we had to sleep long
+ * anyway, looking was a waste, and next time it is shorter.
+ */
 static void *disk_thread(void *argument)
 {
     struct disk *d = argument;
@@ -285,34 +327,55 @@ static void *disk_thread(void *argument)
         { .fd = d->done_fd,   .events = POLLIN },
         { .fd = d->stop_fd,   .events = POLLIN },
     };
+    const int64_t most = sysconf(_SC_NPROCESSORS_ONLN) > 1 ? SPIN_NS : 0;
+    int64_t spin = most, last_work = 0;
     bool stopping = false;
 
     for (;;) {
+        pthread_mutex_lock(&d->dev.lock);
+        if (work(d, stopping))
+            last_work = now_ns();
+        bool finished = stopping && d->running == 0;
+        bool sleep = !finished && now_ns() - last_work >= spin;
+        if (sleep) {
+            /* Ask for signals, then look once more. */
+            if (d->ring.fd >= 0)
+                uring_signal(&d->ring, true);
+            if (!stopping)
+                virtio_listen(&d->dev, q);
+            if (work(d, stopping)) {
+                last_work = now_ns();
+                sleep = false;
+                finished = stopping && d->running == 0;
+            }
+        }
+        if (!sleep) {
+            virtio_ignore(&d->dev, q);
+            if (d->ring.fd >= 0)
+                uring_signal(&d->ring, false);
+        }
+        pthread_mutex_unlock(&d->dev.lock);
+        if (finished)
+            return NULL;
+        if (!sleep) {
+            __builtin_ia32_pause();
+            continue;
+        }
+
         /* Once stopping, wait only for the requests that still run. */
+        int64_t start = now_ns();
         if (poll(fds, stopping ? 2 : 3, -1) < 0 && errno != EINTR) {
             error_errno("poll");
             abort();
         }
+        int64_t slept = now_ns() - start;
+        spin = slept < most ? most : spin / 2;
         if (fds[0].revents)
             drain(fds[0].fd);
         if (fds[1].revents)
             drain(fds[1].fd);
         if (!stopping && fds[2].revents)
             stopping = true;
-
-        pthread_mutex_lock(&d->dev.lock);
-        uint16_t before = q->next_used;
-        collect_results(d);
-        if (!stopping)
-            start_new_requests(d);
-        if (q->next_used != before && q->ready)
-            virtio_interrupt(&d->dev, q);
-        if (d->running == 0)
-            pthread_cond_broadcast(&d->idle);
-        bool finished = stopping && d->running == 0;
-        pthread_mutex_unlock(&d->dev.lock);
-        if (finished)
-            return NULL;
     }
 }
 
@@ -400,6 +463,10 @@ struct disk *disk_create(struct vm *vm, const char *path, bool read_only,
         error_errno("calloc");
         return NULL;
     }
+    /* Use all of it now. Otherwise, the memory of this process would grow for
+     * a long time, each time a request reaches a new place in the table. */
+    for (size_t i = 0; i < sizeof *d; i += 4096)
+        ((volatile uint8_t *)d)[i] = 0;
     d->fd = d->direct_fd = d->done_fd = d->stop_fd = d->ring.fd = -1;
     d->read_only = read_only;
     pthread_cond_init(&d->idle, NULL);
@@ -413,6 +480,7 @@ struct disk *disk_create(struct vm *vm, const char *path, bool read_only,
     d->dev.started = started;
     d->dev.finish_all = finish_all;
     d->dev.features = 1ull << VIRTIO_F_VERSION_1 |
+                      1ull << VIRTIO_RING_F_EVENT_IDX |
                       1ull << VIRTIO_BLK_F_SEG_MAX |
                       1ull << VIRTIO_BLK_F_BLK_SIZE |
                       1ull << VIRTIO_BLK_F_FLUSH;

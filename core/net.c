@@ -16,6 +16,7 @@
 #include <linux/if_tun.h>
 #include <linux/virtio_config.h>
 #include <linux/virtio_net.h>
+#include <linux/virtio_ring.h>
 #include <net/if.h>
 #include <poll.h>
 #include <signal.h>
@@ -100,7 +101,11 @@ static bool send_all(struct net *n)
     }
     if (done > 0 && q->ready)
         virtio_interrupt(&n->dev, q);
-    return done == BATCH;
+    if (done == BATCH) {
+        virtio_ignore(&n->dev, q);           /* we come back anyway */
+        return true;
+    }
+    return virtio_listen(&n->dev, q);
 }
 
 /* ---- From the host to the guest ------------------------------------------ */
@@ -188,6 +193,11 @@ static bool receive_all(struct net *n)
         }
         enum delivery result = deliver(n);
         if (result == NO_BUFFER) {
+            /* Only now do we need to know when the guest adds buffers. */
+            if (virtio_listen(&n->dev, q)) {
+                done++;                      /* so this ends in any case */
+                continue;
+            }
             n->waiting = true;
             more = false;
             break;
@@ -202,6 +212,8 @@ static bool receive_all(struct net *n)
         n->pending = 0;
         done++;
     }
+    if (!n->waiting)
+        virtio_ignore(&n->dev, q);
     if (gave && q->ready)
         virtio_interrupt(&n->dev, q);
     return more;
@@ -337,6 +349,7 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
     n->dev.config_size = sizeof n->config;
     n->dev.started = started;
     n->dev.features = 1ull << VIRTIO_F_VERSION_1 |
+                      1ull << VIRTIO_RING_F_EVENT_IDX |
                       1ull << VIRTIO_NET_F_MAC |
                       1ull << VIRTIO_NET_F_STATUS |
                       1ull << VIRTIO_NET_F_MRG_RXBUF |

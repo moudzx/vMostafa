@@ -141,10 +141,12 @@ struct virtio_desc {
 };
 struct virtio_avail {
     uint16_t flags, index, ring[QUEUE_SIZE];
+    uint16_t event;                 /* interrupt us when passing this  */
 };
 struct virtio_used {
     uint16_t flags, index;
     struct { uint32_t id, length; } ring[QUEUE_SIZE];
+    uint16_t event;                 /* notify the device at this index */
 };
 struct virtio_queue {
     struct virtio_desc  desc[QUEUE_SIZE] __attribute__((aligned(16)));
@@ -152,6 +154,9 @@ struct virtio_queue {
     struct virtio_used  used __attribute__((aligned(16)));
     uint16_t            next_used;
 };
+
+/* Use the "event index" feature, if the device offers it. */
+extern bool virtio_use_events;
 
 volatile uint32_t *virtio_reg(uint64_t base, unsigned offset);
 uint64_t virtio_find(uint64_t devices, uint32_t id, void (*handler)(void));

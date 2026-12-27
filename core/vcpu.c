@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #define PORT_KEYBOARD   0x64     /* keyboard controller: command, status */
+#define PORT_PCI        0xCF8    /* selects a PCI register, 0xCFC reads it */
 #define KEYBOARD_RESET  0xFE     /* command: restart the computer         */
 
 enum action { KEEP_RUNNING, GUEST_PASSED, GUEST_FAILED };
@@ -354,12 +355,47 @@ static enum action handle_serial(struct vm *vm, unsigned reg, uint8_t *data,
 }
 
 /*
+ * We have no PCI devices. But Linux reports an error if there is not even a
+ * bus, so show it one that is empty except for the bridge to the CPU. The
+ * bridge has only a name and a type, and nothing in it can be changed.
+ */
+static bool handle_pci(struct vm *vm, unsigned port, uint8_t *data,
+                       size_t bytes, bool out)
+{
+    if (port < PORT_PCI || port + bytes > PORT_PCI + 8 || bytes > 4)
+        return false;
+    if (port == PORT_PCI && bytes == 4) {
+        if (out)
+            memcpy(&vm->pci_address, data, 4);
+        else
+            memcpy(data, &vm->pci_address, 4);
+        return true;
+    }
+    if (out)
+        return true;
+    memset(data, 0xFF, bytes);
+    uint32_t address = vm->pci_address;
+    if (port >= PORT_PCI + 4 && port + bytes <= PORT_PCI + 8 &&
+        (address & 0xFFFFFF00u) == 0x80000000u) {     /* bus, device 0 */
+        uint32_t value = 0;
+        if ((address & 0xFC) == 0x00)
+            value = 0x00081B36;              /* a generic host bridge */
+        else if ((address & 0xFC) == 0x08)
+            value = 0x06000000;              /* type: host bridge     */
+        memcpy(data, (uint8_t *)&value + (port - PORT_PCI - 4), bytes);
+    }
+    return true;
+}
+
+/*
  * Linux looks for devices that a normal PC has. On a real machine, an empty
  * address answers with all bits set, and writes to it are lost.
  */
-static enum action handle_linux_port(unsigned port, uint8_t *data,
-                                     size_t bytes, bool out)
+static enum action handle_linux_port(struct vm *vm, unsigned port,
+                                     uint8_t *data, size_t bytes, bool out)
 {
+    if (handle_pci(vm, port, data, bytes, out))
+        return KEEP_RUNNING;
     if (port == PORT_KEYBOARD) {
         if (out && data[0] == KEYBOARD_RESET)
             return GUEST_PASSED;     /* how Linux restarts the computer */
@@ -384,7 +420,7 @@ static enum action handle_io(struct vm *vm)
         return handle_serial(vm, port - PORT_SERIAL, data, run->io.size,
                              run->io.count, out);
     if (vm->guest == GUEST_LINUX)
-        return handle_linux_port(port, data, bytes, out);
+        return handle_linux_port(vm, port, data, bytes, out);
 
     if (port == PORT_RESULT && out && bytes == 1)
         return handle_result(vm, data[0]);

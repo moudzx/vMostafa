@@ -20,6 +20,16 @@
 #define STATUS_READY         4u
 #define STATUS_FEATURES_OK   8u
 #define FEATURE_VERSION_1    (1u << 0)     /* on page 1 */
+#define FEATURE_EVENTS       (1u << 29)
+
+bool virtio_use_events = true;
+static bool events;                        /* agreed with the device */
+
+/* Did the index pass the number after which a signal is wanted? */
+static bool passed(uint16_t wanted, uint16_t before, uint16_t now)
+{
+    return (uint16_t)(now - before) > (uint16_t)(wanted - before);
+}
 
 volatile uint32_t *virtio_reg(uint64_t base, unsigned offset)
 {
@@ -60,6 +70,9 @@ bool virtio_begin(uint64_t base, uint32_t wanted, uint32_t *offered)
     *virtio_reg(base, REG_OFFERED_PAGE) = 1;
     if (!(*virtio_reg(base, REG_OFFERED) & FEATURE_VERSION_1))
         return false;
+    events = virtio_use_events && (*offered & FEATURE_EVENTS);
+    if (events)
+        wanted |= FEATURE_EVENTS;
     *virtio_reg(base, REG_ACCEPTED_PAGE) = 0;
     *virtio_reg(base, REG_ACCEPTED) = *offered & wanted;
     *virtio_reg(base, REG_ACCEPTED_PAGE) = 1;
@@ -103,18 +116,30 @@ bool virtio_ready(uint64_t base)
 void virtio_send(uint64_t base, unsigned index, struct virtio_queue *q,
                  uint16_t first)
 {
-    q->avail.ring[q->avail.index % QUEUE_SIZE] = first;
+    uint16_t before = q->avail.index;
+    q->avail.ring[before % QUEUE_SIZE] = first;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);     /* the entry before the index */
-    *(volatile uint16_t *)&q->avail.index = (uint16_t)(q->avail.index + 1);
+    *(volatile uint16_t *)&q->avail.index = (uint16_t)(before + 1);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    *virtio_reg(base, VIRTIO_REG_NOTIFY) = index;
+    /* Notify the device only if it wants to know. If it says so wrongly, it
+     * never answers, and the program ends with an error. */
+    volatile struct virtio_used *used = &q->used;
+    if (events ? passed(used->event, before, (uint16_t)(before + 1))
+               : !(used->flags & 1))
+        *virtio_reg(base, VIRTIO_REG_NOTIFY) = index;
 }
 
 /* Take a chain that the device is finished with. False if there is none. */
 bool virtio_finished(struct virtio_queue *q, uint32_t *first, uint32_t *length)
 {
-    if (((volatile struct virtio_used *)&q->used)->index == q->next_used)
-        return false;
+    volatile struct virtio_used *used = &q->used;
+    if (used->index == q->next_used) {
+        /* Ask for an interrupt, then look once more. */
+        *(volatile uint16_t *)&q->avail.event = q->next_used;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (used->index == q->next_used)
+            return false;
+    }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     *first = q->used.ring[q->next_used % QUEUE_SIZE].id;
     *length = q->used.ring[q->next_used % QUEUE_SIZE].length;

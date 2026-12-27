@@ -29,7 +29,7 @@ bool virtio_accepted(const struct virtio_device *dev, unsigned feature)
 
 static void signal_guest(struct virtio_device *dev, uint32_t cause)
 {
-    dev->interrupt_status |= cause;
+    __atomic_fetch_or(&dev->interrupt_status, cause, __ATOMIC_SEQ_CST);
     if (eventfd_write(dev->irq_fd, 1) < 0)
         error_errno("cannot interrupt the guest");
 }
@@ -55,12 +55,13 @@ static void reset(struct virtio_device *dev)
     dev->status = 0;
     if (dev->finish_all)
         dev->finish_all(dev);
-    dev->interrupt_status = 0;
+    __atomic_store_n(&dev->interrupt_status, 0, __ATOMIC_SEQ_CST);
     dev->accepted = 0;
     dev->features_page = dev->accepted_page = dev->queue_index = 0;
     for (unsigned i = 0; i < dev->queue_count; i++) {
         int fd = dev->queues[i].notify_fd;
-        dev->queues[i] = (struct virtio_queue){ .notify_fd = fd };
+        dev->queues[i] = (struct virtio_queue){ .notify_fd = fd,
+                                                .listening = true };
     }
 }
 
@@ -72,16 +73,17 @@ static struct vring_desc *descriptors(struct virtio_device *dev,
     return vm_guest_ptr(dev->vm, q->desc_addr, 16ull * q->size);
 }
 
+/* Both rings end with one more number, for "event index" below. */
 static struct vring_avail *available(struct virtio_device *dev,
                                      const struct virtio_queue *q)
 {
-    return vm_guest_ptr(dev->vm, q->avail_addr, 4 + 2ull * q->size);
+    return vm_guest_ptr(dev->vm, q->avail_addr, 6 + 2ull * q->size);
 }
 
 static struct vring_used *used(struct virtio_device *dev,
                                const struct virtio_queue *q)
 {
-    return vm_guest_ptr(dev->vm, q->used_addr, 4 + 8ull * q->size);
+    return vm_guest_ptr(dev->vm, q->used_addr, 6 + 8ull * q->size);
 }
 
 /* The size and addresses are checked once. They cannot change afterwards,
@@ -112,6 +114,7 @@ int virtio_take(struct virtio_device *dev, struct virtio_queue *q,
     /* "Acquire": see everything the guest wrote before raising the index. */
     uint16_t index = __atomic_load_n(&avail->idx, __ATOMIC_ACQUIRE);
     uint16_t waiting = (uint16_t)(index - q->next_avail);
+    q->last_seen = index;
     if (waiting == 0)
         return 0;
     if (waiting > q->size) {
@@ -208,14 +211,65 @@ void virtio_give(struct virtio_device *dev, struct virtio_queue *q,
     virtio_publish(dev, q, 1);
 }
 
-/* Interrupt the guest after giving answers, unless it asked us not to. */
+/*
+ * Signals are expensive: a notification stops the virtual CPU, and an
+ * interrupt stops the program in the guest. So each side tells the other when
+ * it does not need one.
+ *
+ * The simple way is a flag. With the feature "event index", it is a number
+ * instead: "signal me when your index passes this one".
+ */
+
+/* Interrupt the guest after giving answers, unless it does not need it. */
 void virtio_interrupt(struct virtio_device *dev, struct virtio_queue *q)
 {
+    const struct vring_avail *avail = available(dev, q);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    uint16_t flags = __atomic_load_n(&available(dev, q)->flags,
-                                     __ATOMIC_RELAXED);
-    if (!(flags & VRING_AVAIL_F_NO_INTERRUPT))
-        signal_guest(dev, VIRTIO_MMIO_INT_VRING);
+    if (virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX)) {
+        uint16_t event = __atomic_load_n(&avail->ring[q->size],
+                                         __ATOMIC_RELAXED);
+        uint16_t before = q->last_interrupt;
+        q->last_interrupt = q->next_used;
+        if (!vring_need_event(event, q->next_used, before))
+            return;
+    } else if (__atomic_load_n(&avail->flags, __ATOMIC_RELAXED) &
+               VRING_AVAIL_F_NO_INTERRUPT) {
+        return;
+    }
+    signal_guest(dev, VIRTIO_MMIO_INT_VRING);
+}
+
+/* We look at the queue anyway, so the guest need not notify us. With event
+ * index, it is enough not to move the number any further. */
+void virtio_ignore(struct virtio_device *dev, struct virtio_queue *q)
+{
+    if (!q->listening || !q->ready || !virtio_running(dev))
+        return;
+    q->listening = false;
+    if (!virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX))
+        __atomic_store_n(&used(dev, q)->flags, VRING_USED_F_NO_NOTIFY,
+                         __ATOMIC_RELAXED);
+}
+
+/*
+ * Ask for a notification about the next request. Call this before sleeping.
+ * Returns true if there is something new already: the guest may have added
+ * it just before it saw our wish, and then it does not notify us.
+ */
+bool virtio_listen(struct virtio_device *dev, struct virtio_queue *q)
+{
+    if (!q->ready || !virtio_running(dev))
+        return false;
+    q->listening = true;
+    struct vring_used *u = used(dev, q);
+    if (virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX))
+        __atomic_store_n((uint16_t *)&u->ring[q->size], q->last_seen,
+                         __ATOMIC_RELAXED);
+    else
+        __atomic_store_n(&u->flags, 0, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return __atomic_load_n(&available(dev, q)->idx, __ATOMIC_ACQUIRE) !=
+           q->last_seen;
 }
 
 /* ---- Registers ----------------------------------------------------------- */
@@ -246,8 +300,6 @@ static uint32_t read_register(struct virtio_device *dev, uint64_t offset)
         return q ? VIRTIO_QUEUE_SIZE : 0;
     case VIRTIO_MMIO_QUEUE_READY:
         return q ? q->ready : 0;
-    case VIRTIO_MMIO_INTERRUPT_STATUS:
-        return dev->interrupt_status;
     case VIRTIO_MMIO_STATUS:
         return dev->status;
     case VIRTIO_MMIO_SHM_LEN_LOW:            /* no shared memory: all ones */
@@ -309,6 +361,8 @@ static void write_queue_register(struct virtio_device *dev, uint64_t offset,
                 return;
             }
             q->next_avail = q->next_used = 0;
+            q->last_seen = q->last_interrupt = 0;
+            q->listening = true;
             q->ready = true;
         }
         return;
@@ -345,9 +399,6 @@ static void write_register(struct virtio_device *dev, uint64_t offset,
     case VIRTIO_MMIO_QUEUE_SEL:
         dev->queue_index = value;
         break;
-    case VIRTIO_MMIO_INTERRUPT_ACK:
-        dev->interrupt_status &= ~value;
-        break;
     case VIRTIO_MMIO_STATUS:
         write_status(dev, value);
         break;
@@ -364,6 +415,23 @@ void virtio_access(struct virtio_device *dev, uint64_t offset, uint8_t *data,
 {
     if (!is_write)
         memset(data, 0, size);
+
+    /* The guest uses these two for every interrupt. They need no lock, so the
+     * virtual CPU never has to wait for the thread of the device. */
+    if (size == 4 && (offset == VIRTIO_MMIO_INTERRUPT_STATUS ||
+                      offset == VIRTIO_MMIO_INTERRUPT_ACK)) {
+        uint32_t value;
+        if (is_write) {
+            memcpy(&value, data, sizeof value);
+            if (offset == VIRTIO_MMIO_INTERRUPT_ACK)
+                __atomic_fetch_and(&dev->interrupt_status, ~value,
+                                   __ATOMIC_SEQ_CST);
+        } else if (offset == VIRTIO_MMIO_INTERRUPT_STATUS) {
+            value = __atomic_load_n(&dev->interrupt_status, __ATOMIC_SEQ_CST);
+            memcpy(data, &value, sizeof value);
+        }
+        return;
+    }
 
     pthread_mutex_lock(&dev->lock);
     if (offset >= VIRTIO_MMIO_CONFIG) {      /* any size is allowed here */

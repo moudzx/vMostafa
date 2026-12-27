@@ -14,7 +14,7 @@
 struct uring {
     int       fd;                        /* -1: not available */
     uint32_t *sq_tail, *sq_mask, *sq_array;
-    uint32_t *cq_head, *cq_tail, *cq_mask;
+    uint32_t *cq_head, *cq_tail, *cq_mask, *cq_flags;
     struct io_uring_sqe *sqes;
     struct io_uring_cqe *cqes;
     void     *sq_map, *cq_map;
@@ -29,6 +29,10 @@ void uring_destroy(struct uring *u);
  * "entries" without uring_submit in between. */
 struct io_uring_sqe *uring_next(struct uring *u);
 int  uring_submit(struct uring *u);
+
+/* Shall event_fd be signaled for each answer? After switching it on, look
+ * once more for answers that came just before. */
+void uring_signal(struct uring *u, bool on);
 
 /* Take one answer. Returns false when there is none. */
 bool uring_result(struct uring *u, uint64_t *user_data, int32_t *result);

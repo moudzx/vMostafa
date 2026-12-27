@@ -6,9 +6,16 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** milestone 5 of 12. It runs several VMs in the background, with
-disks and a network. They boot unmodified Linux, or a small 64-bit OS written
-from scratch to test the hypervisor.
+**Status:** v0.2, milestone 5 of 12. It runs several VMs in the background,
+with disks and a network. They run complete systems such as Debian, or a small
+64-bit OS written from scratch to test the hypervisor. Detecting sick hosts and
+moving VMs are not built yet. See [what is new](CHANGELOG.md).
+
+![A web page, served from inside a VM](doc/images/website.png)
+
+On a laptop, its disk reaches 84% to 100% of QEMU's speed, and each VM needs
+4.2 MB of extra memory instead of more than 40. How this was measured is in
+[the release tests](doc/v0.2-release-tests.md).
 
 ## Requirements
 
@@ -64,6 +71,8 @@ sudo ./vmm network up            # once after each start of the computer
 ./vmm stop web                   # save its disks and turn it off
 ```
 
+![Three VMs, one of them paused](doc/images/list.png)
+
 | Command | Purpose |
 |---|---|
 | `vmm run --name NAME [OPTIONS]` | Create a VM and start it |
@@ -90,6 +99,17 @@ sudo ./vmm network up            # once after each start of the computer
 
 Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found, 4 refused because
 it would not be safe.
+
+### A complete Debian
+
+```bash
+sudo apt install debootstrap debian-archive-keyring
+make debian      # once: Debian 12 with Redis, Nginx and PostgreSQL
+./vmm run --name debian --image guest/out/debian.img --mem 1G --console
+```
+
+Each VM needs its own copy of the image. The console logs you in as root.
+Inside the VM, `poweroff` works too.
 
 VMs reach each other, your computer and the internet. Other computers cannot
 connect to them.
@@ -124,12 +144,15 @@ Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
 ```
 
 Every key goes to the guest, including Ctrl-C. Type `exit` or `poweroff` to
-stop the VM, or press Ctrl-A and then X to stop it from outside. 
+stop the VM, or press Ctrl-A and then X to stop it from outside.
+
 `make linux` creates `disk.img`, a 256 MB disk. The guest shows it as `/disk`,
 and files there are kept when the VM stops. Everything else is lost. With
 `--cmd "vmm.run=/disk/job.sh"`, the guest runs that script and stops.
 
 ### Programs in the test OS
+
+![The self-test of the test OS](doc/images/testos.png)
 
 | Program | What it does |
 |---|---|
@@ -166,11 +189,15 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
   tagged `m3`.
 - [Milestone 4: Virtual disk](doc/m4-virtual-disk.md). It describes the
   version tagged `m4`.
-- [Milestone 5: Network and command line](doc/m5-network-and-commands.md)
+- [Milestone 5: Network and command line](doc/m5-network-and-commands.md).
+  It describes the version tagged `m5`.
+- [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
   architecture, migration protocol and test plan. It describes the planned
   system, and most of it is not built yet.
+
+The screenshots were taken in an emulated test machine.
 
 ## Files
 
@@ -206,5 +233,6 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 | `testos/mkimage.c` | Build tool: adds the checksum to the image |
 | `guest/linux.config` | Options of the Linux kernel for the VM |
 | `guest/init` | The first program that Linux runs |
+| `guest/debian.sh` | Builds a disk image with Debian or Ubuntu |
 | `guest/build.sh` | Builds that kernel and its tiny root system |
-| `tests/` | One test script for each milestone, and `fuzz.sh` |
+| `tests/` | One test script for each milestone, and the release tests |

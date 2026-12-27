@@ -28,6 +28,18 @@ pass() { echo "PASS  $1"; }
 fail() {
     echo "FAIL  $1"
     [ -s "$work/out" ] && tail -n 30 "$work/out" | sed 's/^/      /'
+    # What are the VMs doing right now? The signal ALRM makes the hypervisor
+    # print the registers of the guest, and ends it.
+    for vm in "$VMM_HOME"/*/; do
+        vm=$(basename "$vm")
+        pid=$(./vmm show "$vm" --json 2>/dev/null | tr ',' '\n' |
+              sed -n 's/.*"pid": //p')
+        echo "      --- $vm"
+        ./vmm show "$vm" 2>&1 | sed 's/^/      /'
+        [ -n "$pid" ] && kill -ALRM "$pid" && sleep 1
+        sed 's/^/      /' "$VMM_HOME/$vm/messages.log" 2>/dev/null
+        ./vmm log "$vm" 2>/dev/null | tail -n 5 | sed 's/^/      /'
+    done
     failed=1
 }
 v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
