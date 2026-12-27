@@ -4,6 +4,7 @@
  * Exit code: 0 the guest passed, 1 something failed, 2 wrong usage
  */
 #include "control.h"
+#include "state.h"
 #include "vm.h"
 
 #include <errno.h>
@@ -28,9 +29,12 @@ static int usage(const char *program)
         "               [--net TAP,MAC] [--mem SIZE] [--cpu PERCENT]\n"
         "               [--cmd TEXT] [--timeout SECONDS]\n"
         "               [--control FOLDER [--ready-fd NUMBER]]\n"
+        "       %s --restore FILE [the other options, but not --kernel,\n"
+        "               --initrd, --mem and --cmd]\n"
         "       %s [hello|invalid|outside|hang]\n"
         "\n"
         "  --kernel FILE      Linux bzImage or test OS image to boot\n"
+        "  --restore FILE     continue a VM that was saved\n"
         "  --initrd FILE      initramfs for Linux\n"
         "  --disk FILE[,ro]   disk image, up to four. ro: read-only\n"
         "  --net TAP,MAC      network card, such as tap0,02:00:00:00:00:01\n"
@@ -41,7 +45,7 @@ static int usage(const char *program)
         "  --control FOLDER   run in the background, controlled by 'vmm'\n"
         "\n"
         "While Linux runs in a terminal, press Ctrl-A, then X, to stop it.\n",
-        program, program);
+        program, program, program);
     return 2;
 }
 
@@ -105,6 +109,7 @@ int main(int argc, char **argv)
 {
     static const struct option options[] = {
         { "kernel",  required_argument, NULL, 'k' },
+        { "restore", required_argument, NULL, 's' },
         { "initrd",  required_argument, NULL, 'i' },
         { "disk",    required_argument, NULL, 'd' },
         { "net",     required_argument, NULL, 'n' },
@@ -116,7 +121,8 @@ int main(int argc, char **argv)
         { "timeout", required_argument, NULL, 't' },
         { NULL, 0, NULL, 0 },
     };
-    const char *kernel = NULL, *initrd = NULL, *cmdline = "";
+    const char *kernel = NULL, *initrd = NULL, *cmdline = "", *saved = NULL;
+    bool boot_options = false;           /* make no sense with --restore */
     uint64_t ram_size = DEFAULT_MB * MB;
     unsigned long timeout = 0, cpu = 100, ready_fd = 0;
     char *net = NULL;
@@ -131,11 +137,15 @@ int main(int argc, char **argv)
     while ((option = getopt_long(argc, argv, "", options, NULL)) != -1) {
         kernel_options = true;
         switch (option) {
+        case 's':
+            saved = optarg;
+            break;
         case 'k':
             kernel = optarg;
             break;
         case 'i':
             initrd = optarg;
+            boot_options = true;
             break;
         case 'd':
             if (disk_count == MAX_DISKS) {
@@ -166,6 +176,7 @@ int main(int argc, char **argv)
                 return usage(argv[0]);
             break;
         case 'm':
+            boot_options = true;
             if (!parse_memory(optarg, &ram_size)) {
                 error_msg("--mem needs an even size from %dM to %dM",
                           MIN_MB, MAX_MB);
@@ -174,6 +185,7 @@ int main(int argc, char **argv)
             break;
         case 'c':
             cmdline = optarg;
+            boot_options = true;
             break;
         case 't':
             if (!parse_number(optarg, 1, INT_MAX, &end, &timeout) || *end) {
@@ -187,8 +199,8 @@ int main(int argc, char **argv)
     }
 
     const char *demo = NULL;
-    if (kernel) {
-        if (optind != argc)
+    if (kernel || saved) {
+        if (optind != argc || (saved && (kernel || boot_options)))
             return usage(argv[0]);
     } else {
         demo = optind < argc ? argv[optind] : "hello";
@@ -199,7 +211,10 @@ int main(int argc, char **argv)
     }
 
     struct vm vm;
-    int result = folder ? control_open(folder) : 0;
+    struct saved_reader reader = { .fd = -1 };
+    int result = folder ? control_open(folder, saved != NULL) : 0;
+    if (result == 0 && saved)
+        result = state_open(saved, &reader, &ram_size);
     if (result < 0) {
         control_destroy();
         return 1;
@@ -210,8 +225,11 @@ int main(int argc, char **argv)
     if (result == 0 && net)
         result = vm_add_net(&vm, net, mac);
     if (result == 0)
-        result = demo ? demo_load(&vm, demo)
-                      : boot_kernel(&vm, kernel, initrd, cmdline);
+        result = demo  ? demo_load(&vm, demo)
+               : saved ? state_load(&vm, &reader)
+                       : boot_kernel(&vm, kernel, initrd, cmdline);
+    if (reader.fd >= 0)
+        close(reader.fd);
     if (result == 0)
         result = vcpu_prepare(&vm, (unsigned)cpu);
     if (result == 0 && folder)

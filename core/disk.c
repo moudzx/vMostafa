@@ -537,6 +537,27 @@ bool disk_is_idle(struct disk *d)
     return idle;
 }
 
+bool disk_is_read_only(const struct disk *d)
+{
+    return d->read_only;
+}
+
+int disk_file(const struct disk *d)
+{
+    return d->fd;
+}
+
+int disk_describe(struct disk *d, struct saved_disk *info)
+{
+    struct stat st;
+    if ((!d->read_only && fsync(d->fd) < 0) || fstat(d->fd, &st) < 0)
+        return error_errno("cannot save the disk");
+    info->size = d->size;
+    info->mtime_s = st.st_mtim.tv_sec;
+    info->mtime_ns = st.st_mtim.tv_nsec;
+    return 0;
+}
+
 void disk_count_bytes(struct disk *d, uint64_t *read_bytes,
                       uint64_t *written_bytes)
 {

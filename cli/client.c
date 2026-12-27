@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -38,11 +39,9 @@ int client_connect(const char *name)
     return fd;
 }
 
-/* Send a command and read the one line that answers it. */
-int client_command(int fd, const char *command, char *reply, size_t size)
+/* Read the one line that answers a command. */
+static int read_reply(int fd, char *reply, size_t size)
 {
-    if (dprintf(fd, "{\"command\": \"%s\"}\n", command) < 0)
-        return -1;
     size_t used = 0;
     while (used + 1 < size) {
         ssize_t n = read(fd, reply + used, 1);
@@ -59,22 +58,66 @@ int client_command(int fd, const char *command, char *reply, size_t size)
     return -1;
 }
 
-/* Connect, send one command, and print the error if there is one. */
-int client_ask(const char *name, const char *command, char *reply, size_t size)
+int client_command(int fd, const char *command, char *reply, size_t size)
+{
+    if (dprintf(fd, "{\"command\": \"%s\"}\n", command) < 0)
+        return -1;
+    return read_reply(fd, reply, size);
+}
+
+/* Print the error, if the answer is one. */
+static int check_reply(const char *reply)
 {
     char error[256];
     long long ok = 0;
+    if (json_get_number(reply, "ok", &ok) && ok)
+        return EXIT_OK;
+    if (!json_get_text(reply, "error", error, sizeof error))
+        strcpy(error, "unknown error");
+    return fail(EXIT_FAILED, "%s", error);
+}
+
+/* Connect, send one command, and print the error if there is one. */
+int client_ask(const char *name, const char *command, char *reply, size_t size)
+{
     int fd = client_connect(name);
     int result = fd < 0 ? -1 : client_command(fd, command, reply, size);
     if (fd >= 0)
         close(fd);
     if (result < 0)
         return fail(EXIT_FAILED, "'%s' does not answer", name);
-    if (json_get_number(reply, "ok", &ok) && ok)
-        return EXIT_OK;
-    if (!json_get_text(reply, "error", error, sizeof error))
-        strcpy(error, "unknown error");
-    return fail(EXIT_FAILED, "%s", error);
+    return check_reply(reply);
+}
+
+/* Save a VM. The answer comes when the file is complete. */
+int client_snapshot(const char *name, const char *file, bool stop,
+                    char *reply, size_t size)
+{
+    char *line = NULL;
+    size_t length;
+    int fd = client_connect(name);
+    FILE *f = open_memstream(&line, &length);
+    if (f) {
+        bool first = true;
+        fputc('{', f);
+        json_text(f, &first, "command", "snapshot");
+        json_text(f, &first, "file", file);
+        json_number(f, &first, "stop", stop);
+        fputs("}\n", f);
+        fclose(f);
+    }
+    struct timeval forever = { 0, 0 };
+    bool ok = fd >= 0 && f && line &&
+              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &forever,
+                         sizeof forever) == 0 &&
+              dprintf(fd, "%s", line) == (int)length &&
+              read_reply(fd, reply, size) == 0;
+    free(line);
+    if (fd >= 0)
+        close(fd);
+    if (!ok)
+        return fail(EXIT_FAILED, "'%s' did not answer", name);
+    return check_reply(reply);
 }
 
 /* ---- The console --------------------------------------------------------- */

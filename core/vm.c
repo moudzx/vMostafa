@@ -19,7 +19,6 @@
 #define KVM_IDENTITY_MAP_ADDR 0xFFFBC000ull
 #define KVM_TSS_ADDR          0xFFFBD000ul
 
-#define MAX_CPUID_ENTRIES     256
 #define GUARD_SIZE            (1ull << 20)
 
 #define MSR_MTRR_DEF_TYPE     0x2FF
@@ -143,6 +142,7 @@ static void fix_cpuid(struct vm *vm, struct kvm_cpuid2 *cpuid)
             e->ebx = (e->ebx & 0x0000FF00u) | (1u << 16);  /* CPU 0 of 1   */
             e->edx &= ~(1u << 28);                /* no hyper-threading    */
             e->ecx |= 1u << 31;                   /* "you are in a VM"     */
+            e->ecx &= ~(1u << 5);                 /* Intel: no VMs in VMs  */
             if (deadline_timer)
                 e->ecx |= 1u << 24;               /* precise timer         */
             break;
@@ -161,6 +161,7 @@ static void fix_cpuid(struct vm *vm, struct kvm_cpuid2 *cpuid)
             break;
         case 0x80000001:                          /* AMD: several cores    */
             e->ecx &= ~((1u << 1) | (1u << 22));
+            e->ecx &= ~(1u << 2);                 /* AMD: no VMs in VMs    */
             break;
         case 0x80000008:                          /* AMD: number of cores  */
             e->ecx = 0;
@@ -175,26 +176,104 @@ static void fix_cpuid(struct vm *vm, struct kvm_cpuid2 *cpuid)
     }
 }
 
+/* What a guest on this computer can have. The caller frees it. */
+static struct kvm_cpuid2 *possible_cpuid(struct vm *vm)
+{
+    struct kvm_cpuid2 *cpuid =
+        calloc(1, sizeof *cpuid + VM_MOST_CPUID * sizeof cpuid->entries[0]);
+    if (!cpuid) {
+        error_errno("calloc");
+        return NULL;
+    }
+    cpuid->nent = VM_MOST_CPUID;
+    if (ioctl(vm->kvm_fd, KVM_GET_SUPPORTED_CPUID, cpuid) < 0) {
+        error_errno("KVM_GET_SUPPORTED_CPUID");
+        free(cpuid);
+        return NULL;
+    }
+    fix_cpuid(vm, cpuid);
+    return cpuid;
+}
+
 /* Tell the guest which CPU features it has. */
 static int set_cpuid(struct vm *vm)
 {
-    size_t size = sizeof(struct kvm_cpuid2) +
-                  MAX_CPUID_ENTRIES * sizeof(struct kvm_cpuid_entry2);
-    struct kvm_cpuid2 *cpuid = calloc(1, size);
-    if (!cpuid)
-        return error_errno("calloc");
+    vm->cpuid = possible_cpuid(vm);
+    if (!vm->cpuid)
+        return -1;
+    if (ioctl(vm->vcpu_fd, KVM_SET_CPUID2, vm->cpuid) < 0)
+        return error_errno("KVM_SET_CPUID2");
+    return 0;
+}
 
-    int result = 0;
-    cpuid->nent = MAX_CPUID_ENTRIES;
-    if (ioctl(vm->kvm_fd, KVM_GET_SUPPORTED_CPUID, cpuid) < 0)
-        result = error_errno("KVM_GET_SUPPORTED_CPUID");
-    if (result == 0) {
-        fix_cpuid(vm, cpuid);
-        if (ioctl(vm->vcpu_fd, KVM_SET_CPUID2, cpuid) < 0)
-            result = error_errno("KVM_SET_CPUID2");
+/* In these answers, each bit is a feature that the guest may be using. */
+static const struct { uint32_t function, index; bool a, b, c, d; } features[] = {
+    { 0x00000001, 0, false, false, true,  true  },
+    { 0x00000007, 0, false, true,  true,  true  },
+    { 0x00000007, 1, true,  false, false, true  },
+    { 0x0000000D, 0, true,  false, false, true  },   /* vector registers */
+    { 0x0000000D, 1, true,  false, false, false },
+    { 0x40000001, 0, true,  false, false, false },   /* of KVM itself    */
+    { 0x80000001, 0, false, false, true,  true  },
+    { 0x80000007, 0, false, false, false, true  },
+    { 0x80000008, 0, false, true,  false, false },
+};
+
+static const struct kvm_cpuid_entry2 *find_cpuid(
+    const struct kvm_cpuid_entry2 *entries, uint32_t count, uint32_t function,
+    uint32_t index)
+{
+    for (uint32_t i = 0; i < count; i++)
+        if (entries[i].function == function && entries[i].index == index)
+            return &entries[i];
+    return NULL;
+}
+
+/* Would a guest with these features run here? */
+static bool cpu_is_enough(const struct kvm_cpuid_entry2 *entries,
+                          uint32_t count, const struct kvm_cpuid2 *here)
+{
+    static const struct kvm_cpuid_entry2 none;
+    const struct kvm_cpuid_entry2 *a = find_cpuid(entries, count, 0, 0),
+                                  *b = find_cpuid(here->entries, here->nent,
+                                                  0, 0);
+    if (!a || !b || a->ebx != b->ebx || a->ecx != b->ecx || a->edx != b->edx)
+        return false;                        /* another manufacturer */
+    for (size_t i = 0; i < sizeof features / sizeof features[0]; i++) {
+        a = find_cpuid(entries, count, features[i].function,
+                       features[i].index);
+        b = find_cpuid(here->entries, here->nent, features[i].function,
+                       features[i].index);
+        a = a ? a : &none;
+        b = b ? b : &none;
+        if ((features[i].a && (a->eax & ~b->eax)) ||
+            (features[i].b && (a->ebx & ~b->ebx)) ||
+            (features[i].c && (a->ecx & ~b->ecx)) ||
+            (features[i].d && (a->edx & ~b->edx)))
+            return false;
     }
-    free(cpuid);
-    return result;
+    /* How many bits an address in memory may have */
+    a = find_cpuid(entries, count, 0x80000008, 0);
+    b = find_cpuid(here->entries, here->nent, 0x80000008, 0);
+    return (a ? a->eax & 0xFF : 36) <= (b ? b->eax & 0xFF : 36);
+}
+
+int vm_set_cpuid(struct vm *vm, const struct kvm_cpuid_entry2 *entries,
+                 uint32_t count)
+{
+    struct kvm_cpuid2 *here = possible_cpuid(vm);
+    if (!here)
+        return -1;
+    bool enough = cpu_is_enough(entries, count, here);
+    free(here);
+    if (!enough)
+        return error_msg("cannot restore: this computer's CPU lacks features "
+                         "that the VM was using");
+    vm->cpuid->nent = count;                 /* there is space for the most */
+    memcpy(vm->cpuid->entries, entries, count * sizeof entries[0]);
+    if (ioctl(vm->vcpu_fd, KVM_SET_CPUID2, vm->cpuid) < 0)
+        return error_errno("KVM_SET_CPUID2");
+    return 0;
 }
 
 static int create_vcpu(struct vm *vm)
@@ -305,6 +384,7 @@ void vm_destroy(struct vm *vm)
     if (vm->net)
         net_destroy(vm->net);
     serial_destroy(vm);
+    free(vm->cpuid);
     if (vm->run)
         munmap(vm->run, vm->run_size);
     if (vm->vcpu_fd >= 0)

@@ -105,7 +105,7 @@ static bool queue_is_valid(struct virtio_device *dev,
 int virtio_take(struct virtio_device *dev, struct virtio_queue *q,
                 struct virtio_chain *chain)
 {
-    if (!q->ready || !virtio_running(dev))
+    if (!q->ready || !virtio_running(dev) || dev->frozen)
         return 0;
 
     const struct vring_avail *avail = available(dev, q);
@@ -243,7 +243,7 @@ void virtio_interrupt(struct virtio_device *dev, struct virtio_queue *q)
  * index, it is enough not to move the number any further. */
 void virtio_ignore(struct virtio_device *dev, struct virtio_queue *q)
 {
-    if (!q->listening || !q->ready || !virtio_running(dev))
+    if (!q->listening || !q->ready || !virtio_running(dev) || dev->frozen)
         return;
     q->listening = false;
     if (!virtio_accepted(dev, VIRTIO_RING_F_EVENT_IDX))
@@ -258,7 +258,7 @@ void virtio_ignore(struct virtio_device *dev, struct virtio_queue *q)
  */
 bool virtio_listen(struct virtio_device *dev, struct virtio_queue *q)
 {
-    if (!q->ready || !virtio_running(dev))
+    if (!q->ready || !virtio_running(dev) || dev->frozen)
         return false;
     q->listening = true;
     struct vring_used *u = used(dev, q);
@@ -450,6 +450,127 @@ void virtio_access(struct virtio_device *dev, uint64_t offset, uint8_t *data,
         }
     }
     pthread_mutex_unlock(&dev->lock);
+}
+
+/* ---- Saving and loading --------------------------------------------------- */
+
+struct saved_queue {
+    uint64_t desc_addr, avail_addr, used_addr;
+    uint32_t size, ready;
+    uint16_t next_avail, next_used, last_interrupt, reserved;
+};
+struct saved_device {
+    uint32_t id, status, interrupt_status;
+    uint32_t features_page, accepted_page, queue_index;
+    uint64_t accepted;
+    struct saved_queue queues[VIRTIO_MAX_QUEUES];
+};
+
+void virtio_freeze(struct virtio_device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    dev->frozen = true;
+    if (dev->finish_all)
+        dev->finish_all(dev);
+    pthread_mutex_unlock(&dev->lock);
+}
+
+/* The guest may have notified us in the meantime, so look at every queue. */
+static void look_again(struct virtio_device *dev)
+{
+    for (unsigned i = 0; i < dev->queue_count; i++)
+        if (eventfd_write(dev->queues[i].notify_fd, 1) < 0)
+            error_errno("eventfd_write");
+}
+
+void virtio_thaw(struct virtio_device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    dev->frozen = false;
+    pthread_mutex_unlock(&dev->lock);
+    look_again(dev);
+}
+
+void virtio_save(struct virtio_device *dev, struct state_buffer *b)
+{
+    pthread_mutex_lock(&dev->lock);
+    struct saved_device s;
+    memset(&s, 0, sizeof s);
+    s.id = dev->id;
+    s.status = dev->status;
+    s.interrupt_status = __atomic_load_n(&dev->interrupt_status,
+                                         __ATOMIC_SEQ_CST);
+    s.features_page = dev->features_page;
+    s.accepted_page = dev->accepted_page;
+    s.queue_index = dev->queue_index;
+    s.accepted = dev->accepted;
+    for (unsigned i = 0; i < dev->queue_count; i++) {
+        const struct virtio_queue *q = &dev->queues[i];
+        s.queues[i] = (struct saved_queue){
+            .desc_addr = q->desc_addr, .avail_addr = q->avail_addr,
+            .used_addr = q->used_addr, .size = q->size, .ready = q->ready,
+            .next_avail = q->next_avail, .next_used = q->next_used,
+            .last_interrupt = q->last_interrupt,
+        };
+    }
+    state_put(b, &s, sizeof s);
+    if (dev->save)
+        dev->save(dev, b);
+    pthread_mutex_unlock(&dev->lock);
+}
+
+/* The values come from a file, so they are checked like those of a guest. */
+bool virtio_load(struct virtio_device *dev, struct state_cursor *c)
+{
+    struct saved_device s;
+    if (!state_take(c, &s, sizeof s) || s.id != dev->id ||
+        (s.accepted & ~dev->features))
+        return false;
+
+    pthread_mutex_lock(&dev->lock);
+    dev->frozen = true;                  /* until virtio_continue */
+    dev->status = s.status & 0xFFu;
+    dev->accepted = s.accepted;
+    dev->features_page = s.features_page;
+    dev->accepted_page = s.accepted_page;
+    dev->queue_index = s.queue_index;
+    __atomic_store_n(&dev->interrupt_status, s.interrupt_status,
+                     __ATOMIC_SEQ_CST);
+    bool ok = true;
+    for (unsigned i = 0; i < dev->queue_count; i++) {
+        const struct saved_queue *from = &s.queues[i];
+        struct virtio_queue *q = &dev->queues[i];
+        q->size = from->size;
+        q->desc_addr = from->desc_addr;
+        q->avail_addr = from->avail_addr;
+        q->used_addr = from->used_addr;
+        q->next_avail = q->last_seen = from->next_avail;
+        q->next_used = from->next_used;
+        q->last_interrupt = from->last_interrupt;
+        q->listening = true;
+        ok = ok && (!from->ready || queue_is_valid(dev, q));
+        q->ready = from->ready && ok;
+    }
+    ok = ok && (!dev->load || dev->load(dev, c)) && c->left == 0;
+    pthread_mutex_unlock(&dev->lock);
+    return ok;
+}
+
+/*
+ * The guest will run in a moment. Requests may be waiting, and an interrupt
+ * may have been on its way when the VM was saved. One too many does no harm.
+ */
+void virtio_continue(struct virtio_device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    dev->frozen = false;
+    if (virtio_running(dev) && dev->started)
+        dev->started(dev);
+    if (__atomic_load_n(&dev->interrupt_status, __ATOMIC_SEQ_CST) &&
+        eventfd_write(dev->irq_fd, 1) < 0)
+        error_errno("cannot interrupt the guest");
+    pthread_mutex_unlock(&dev->lock);
+    look_again(dev);
 }
 
 /* ---- Create and destroy -------------------------------------------------- */

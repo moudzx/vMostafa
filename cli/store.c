@@ -28,7 +28,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define CONFIG "config.json"
+#define CONFIG CONTROL_CONFIG
 #define MOST_TEXT (1u << 20)
 
 static char home[PATH_MAX];
@@ -153,6 +153,7 @@ int store_save(const struct vm_config *c)
     json_number(f, &first, "version", 1);
     json_text(f, &first, "name", c->name);
     json_number(f, &first, "number", c->number);
+    json_number(f, &first, "identity", c->identity);
     json_text(f, &first, "kernel", c->kernel);
     json_text(f, &first, "initrd", c->initrd);
     json_number(f, &first, "disks", c->disk_count);
@@ -176,19 +177,14 @@ int store_save(const struct vm_config *c)
     return 0;
 }
 
-int store_load(const char *name, struct vm_config *c)
+/* Returns false if the text is not a complete configuration. */
+bool store_parse(const char *text, struct vm_config *c)
 {
-    if (!store_name_is_valid(name))
-        return fail(EXIT_USAGE, "'%s' is not a valid name", name);
-    char *text = store_exists(name) ? store_read(name, CONFIG) : NULL;
-    if (!text)
-        return fail(EXIT_NOT_FOUND, "there is no VM named '%s'", name);
-
     memset(c, 0, sizeof *c);
     long long version = 0, number = 0, disks = 0, boot = 0, cpu = 0, net = 0;
     bool ok = json_get_number(text, "version", &version) && version == 1 &&
               json_get_text(text, "name", c->name, sizeof c->name) &&
-              strcmp(c->name, name) == 0 &&
+              store_name_is_valid(c->name) &&
               json_get_number(text, "number", &number) && number >= 1 &&
               number <= MOST_VMS &&
               json_get_text(text, "kernel", c->kernel, sizeof c->kernel) &&
@@ -209,14 +205,30 @@ int store_load(const char *name, struct vm_config *c)
         ok = ok && json_get_number(text, key, &read_only);
         c->disk_read_only[i] = read_only;
     }
-    free(text);
-    if (!ok)
-        return fail(EXIT_FAILED, "the configuration of '%s' is damaged", name);
+    /* VMs from v0.2 do not have this one. */
+    long long identity = number;
+    if (ok && json_get_number(text, "identity", &identity))
+        ok = identity >= 1 && identity <= MOST_VMS;
     c->number = (unsigned)number;
+    c->identity = (unsigned)identity;
     c->disk_count = (unsigned)disks;
     c->boot_disk = boot;
     c->cpu = (unsigned)cpu;
     c->network = net;
+    return ok;
+}
+
+int store_load(const char *name, struct vm_config *c)
+{
+    if (!store_name_is_valid(name))
+        return fail(EXIT_USAGE, "'%s' is not a valid name", name);
+    char *text = store_exists(name) ? store_read(name, CONFIG) : NULL;
+    if (!text)
+        return fail(EXIT_NOT_FOUND, "there is no VM named '%s'", name);
+    bool ok = store_parse(text, c) && strcmp(c->name, name) == 0;
+    free(text);
+    if (!ok)
+        return fail(EXIT_FAILED, "the configuration of '%s' is damaged", name);
     return 0;
 }
 

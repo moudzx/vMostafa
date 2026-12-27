@@ -5,12 +5,14 @@
 #include "vm.h"
 
 /* The files in the folder of a VM. The vmm command uses them too. */
+#define CONTROL_CONFIG   "config.json"   /* written by the vmm command    */
 #define CONTROL_SOCKET   "control"       /* accepts commands              */
 #define CONTROL_LOCK     "lock"          /* locked while the VM runs      */
 #define CONTROL_CONSOLE  "console.log"   /* what the guest printed        */
 #define CONTROL_RESULT   "result.json"   /* how the VM ended              */
 
-int  control_open(const char *folder);   /* first: takes the lock         */
+/* First: takes the lock. "keep" continues the console file of before. */
+int  control_open(const char *folder, bool keep);
 int  control_start(struct vm *vm);       /* accept commands from now on   */
 void control_finish(int result);         /* write down how the VM ended   */
 void control_destroy(void);

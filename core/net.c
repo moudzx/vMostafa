@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <linux/if_tun.h>
 #include <linux/virtio_config.h>
+#include <linux/virtio_mmio.h>
 #include <linux/virtio_net.h>
 #include <linux/virtio_ring.h>
 #include <net/if.h>
@@ -284,12 +285,12 @@ static void started(struct virtio_device *dev)
         if (virtio_accepted(dev, VIRTIO_NET_F_GUEST_TSO6))
             offload |= TUN_F_TSO6;
     }
-    if (ioctl(n->tap_fd, TUNSETOFFLOAD, offload) < 0)
+    if (n->tap_fd >= 0 && ioctl(n->tap_fd, TUNSETOFFLOAD, offload) < 0)
         error_errno("TUNSETOFFLOAD");
 
     /* Packets from before are old, and may be of the wrong kind. */
     n->pending = 0;
-    for (unsigned i = 0; i < 2000; i++)
+    for (unsigned i = 0; n->tap_fd >= 0 && i < 2000; i++)
         if (read(n->tap_fd, n->packet, sizeof n->packet) < 0 && errno != EINTR)
             break;
     for (unsigned i = 0; i < 2; i++)
@@ -297,10 +298,40 @@ static void started(struct virtio_device *dev)
             error_errno("eventfd_write");
 }
 
+/* ---- Saving and loading --------------------------------------------------- */
+
+static void save(struct virtio_device *dev, struct state_buffer *b)
+{
+    struct net *n = (struct net *)dev;
+    state_put(b, n->config.mac, sizeof n->config.mac);
+    state_put(b, &n->config.status, sizeof n->config.status);
+}
+
+static bool load(struct virtio_device *dev, struct state_cursor *c)
+{
+    struct net *n = (struct net *)dev;
+    uint8_t mac[6];
+    uint16_t status;
+    if (!state_take(c, mac, sizeof mac) ||
+        !state_take(c, &status, sizeof status))
+        return false;
+    if (memcmp(mac, n->config.mac, sizeof mac) != 0) {
+        error_msg("the network card of the saved VM had another address");
+        return false;
+    }
+    /* Tell the guest if its cable was plugged in or pulled out. */
+    if (status != n->config.status)
+        __atomic_fetch_or(&dev->interrupt_status, VIRTIO_MMIO_INT_CONFIG,
+                          __ATOMIC_SEQ_CST);
+    return true;
+}
+
 /* ---- Create and destroy -------------------------------------------------- */
 
 static int open_tap(struct net *n, const char *name)
 {
+    if (strcmp(name, "none") == 0)
+        return 0;                            /* the cable is not plugged in */
     struct ifreq request;
     memset(&request, 0, sizeof request);
     if (strlen(name) >= sizeof request.ifr_name)
@@ -340,7 +371,7 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
     }
     n->tap_fd = n->stop_fd = -1;
     memcpy(n->config.mac, mac, 6);
-    n->config.status = VIRTIO_NET_S_LINK_UP;
+    n->config.status = strcmp(tap, "none") == 0 ? 0 : VIRTIO_NET_S_LINK_UP;
     n->dev.id = 1;                           /* a network card */
     n->dev.address = address;
     n->dev.irq = irq;
@@ -348,6 +379,8 @@ struct net *net_create(struct vm *vm, const char *tap, const uint8_t mac[6],
     n->dev.config = &n->config;
     n->dev.config_size = sizeof n->config;
     n->dev.started = started;
+    n->dev.save = save;
+    n->dev.load = load;
     n->dev.features = 1ull << VIRTIO_F_VERSION_1 |
                       1ull << VIRTIO_RING_F_EVENT_IDX |
                       1ull << VIRTIO_NET_F_MAC |

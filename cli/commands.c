@@ -3,6 +3,7 @@
 #include "cli.h"
 #include "control.h"
 #include "json.h"
+#include "saved.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -59,7 +60,7 @@ static bool is_linux(const char *kernel)
 
 static void address_of(const struct vm_config *c, char *text, size_t size)
 {
-    snprintf(text, size, NET_PREFIX "%u", NET_FIRST + c->number);
+    snprintf(text, size, NET_PREFIX "%u", NET_FIRST + c->identity);
 }
 
 /* What the kernel is told: how to start, and its name and address. */
@@ -94,8 +95,16 @@ static void print_messages(const char *name)
     free(text);
 }
 
-/* Start vmm-run in the background and wait until the guest runs. */
-static int start_vm(const struct vm_config *c)
+/* How a VM is continued instead of started */
+struct restore {
+    const char *file;
+    bool        has_net;                 /* the saved VM has a network card */
+    bool        plugged;                 /* connect it                      */
+};
+
+/* Start vmm-run in the background and wait until the guest runs. "restore"
+ * is NULL for a normal start. */
+static int start_vm(const struct vm_config *c, const struct restore *restore)
 {
     char program[PATH_MAX], folder[PATH_MAX], messages[PATH_MAX];
     char disks[MOST_DISKS][PATH_MAX + 4], net[64], cpu[8], command[2048];
@@ -108,16 +117,18 @@ static int start_vm(const struct vm_config *c)
     store_file(c->name, MESSAGES, messages);
 
     bool network = c->network && network_is_up(c->number);
-    if (c->network && !network)
+    if (restore)
+        network = restore->has_net;
+    else if (c->network && !network)
         fprintf(stderr, "vmm: the network is not ready, so '%s' starts "
                         "without it. Run: sudo vmm network up\n", c->name);
     build_command(c, network, command, sizeof command);
     snprintf(cpu, sizeof cpu, "%u", c->cpu);
 
     argv[n++] = program;
-    argv[n++] = "--kernel";
-    argv[n++] = c->kernel;
-    if (c->initrd[0]) {
+    argv[n++] = restore ? "--restore" : "--kernel";
+    argv[n++] = restore ? restore->file : c->kernel;
+    if (c->initrd[0] && !restore) {
         argv[n++] = "--initrd";
         argv[n++] = c->initrd;
     }
@@ -128,17 +139,22 @@ static int start_vm(const struct vm_config *c)
         argv[n++] = disks[i];
     }
     if (network) {
-        snprintf(net, sizeof net, NET_TAP "%u,02:76:6d:00:00:%02x", c->number,
-                 NET_FIRST + c->number);
+        char tap[32];
+        snprintf(tap, sizeof tap, NET_TAP "%u", c->number);
+        snprintf(net, sizeof net, "%s,02:76:6d:00:00:%02x",
+                 restore && !restore->plugged ? "none" : tap,
+                 NET_FIRST + c->identity);
         argv[n++] = "--net";
         argv[n++] = net;
     }
-    argv[n++] = "--mem";
-    argv[n++] = c->memory;
+    if (!restore) {
+        argv[n++] = "--mem";
+        argv[n++] = c->memory;
+        argv[n++] = "--cmd";
+        argv[n++] = command;
+    }
     argv[n++] = "--cpu";
     argv[n++] = cpu;
-    argv[n++] = "--cmd";
-    argv[n++] = command;
     argv[n++] = "--control";
     argv[n++] = folder;
     argv[n++] = "--ready-fd";
@@ -341,12 +357,12 @@ int command_run(int argc, char **argv)
     if (store_exists(c.name))
         return fail(EXIT_REFUSED, "a VM named '%s' exists already. Start it "
                                   "with: vmm start %s", c.name, c.name);
-    c.number = free_number();
+    c.number = c.identity = free_number();
     if (c.number == 0)
         return fail(EXIT_FAILED, "there can be at most %d VMs", MOST_VMS);
     if ((result = store_save(&c)))
         return result;
-    result = start_vm(&c);
+    result = start_vm(&c, NULL);
     if (result) {
         store_remove(c.name);            /* leave nothing behind */
         return result == EXIT_USAGE ? EXIT_FAILED : result;
@@ -396,10 +412,308 @@ int command_start(int argc, char **argv)
         return result;
     if (store_is_running(c.name))
         return fail(EXIT_REFUSED, "'%s' is already running", c.name);
-    result = start_vm(&c);
+    /* A restored copy may have had the address of its original. Now that it
+     * starts from the beginning, it gets one of its own. */
+    if (c.identity != c.number) {
+        c.identity = c.number;
+        if ((result = store_save(&c)))
+            return result;
+    }
+    result = start_vm(&c, NULL);
     if (result == EXIT_OK)
         report_start(&c);
     return result == EXIT_USAGE ? EXIT_FAILED : result;
+}
+
+/* ---- Saving and restoring ------------------------------------------------ */
+
+/* A full path for a file that may not exist yet. */
+static int full_path(const char *file, char path[PATH_MAX])
+{
+    char folder[PATH_MAX], real[PATH_MAX];
+    const char *slash = strrchr(file, '/');
+    const char *last = slash ? slash + 1 : file;
+    snprintf(folder, sizeof folder, "%.*s",
+             slash ? (int)(slash - file) + 1 : 1, slash ? file : ".");
+    if (!*last || strcmp(last, ".") == 0 || strcmp(last, "..") == 0)
+        return fail(EXIT_USAGE, "'%s' is not the name of a file", file);
+    if (!realpath(folder, real))
+        return fail(EXIT_FAILED, "cannot open the folder %s: %s", folder,
+                    strerror(errno));
+    if (snprintf(path, PATH_MAX, "%.3800s/%.200s", real, last) >= 4000 ||
+        strlen(last) > 200)
+        return fail(EXIT_USAGE, "the name of the file is too long");
+    return 0;
+}
+
+int command_snapshot(int argc, char **argv)
+{
+    static struct vm_config c;
+    const char *names[2] = { NULL, NULL };
+    char path[PATH_MAX], reply[REPLY];
+    unsigned count = 0;
+    bool stop = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--stop") == 0)
+            stop = true;
+        else if (argv[i][0] == '-')
+            return fail(EXIT_USAGE, "unknown option %s", argv[i]);
+        else if (count == 2)
+            return EXIT_USAGE;
+        else
+            names[count++] = argv[i];
+    }
+    if (count != 2)
+        return EXIT_USAGE;
+    int result = store_open();
+    if (result || (result = store_load(names[0], &c)) ||
+        (result = full_path(names[1], path)))
+        return result;
+    if (!store_is_running(c.name))
+        return fail(EXIT_FAILED, "'%s' is not running", c.name);
+    if (access(path, F_OK) == 0)
+        return fail(EXIT_REFUSED, "%s exists already", path);
+
+    if ((result = client_snapshot(c.name, path, stop, reply, sizeof reply)))
+        return result;
+    long long bytes = 0, paused = 0;
+    json_get_number(reply, "bytes", &bytes);
+    json_get_number(reply, "paused_ms", &paused);
+    if (bytes < 1 << 20)
+        printf("'%s' is saved in %s (%lld KB)\n", c.name, path,
+               (bytes + 1023) >> 10);
+    else
+        printf("'%s' is saved in %s (%lld MB)\n", c.name, path,
+               (bytes + (1 << 19)) >> 20);
+    if (!stop) {
+        for (unsigned i = 0; i < c.disk_count; i++) {
+            char copy[PATH_MAX];
+            saved_disk_path(path, i, copy, sizeof copy);
+            if (!c.disk_read_only[i])
+                printf("Disk %u is in   %s\n", i + 1, copy);
+        }
+        printf("It was paused for %lld ms\n", paused);
+        return EXIT_OK;
+    }
+    for (unsigned i = 0; i < STOP_SECONDS * 50; i++) {
+        if (!store_is_running(c.name)) {
+            printf("'%s' is stopped. Do not start it or change its disks "
+                   "before you restore it\n", c.name);
+            return EXIT_OK;
+        }
+        nanosleep(&(struct timespec){ .tv_nsec = 20000000 }, NULL);
+    }
+    return fail(EXIT_FAILED, "'%s' does not stop", c.name);
+}
+
+struct saved_info {
+    struct vm_config  config;
+    struct saved_disk disk[MOST_DISKS];
+    bool              has_net;
+};
+
+/* Read the first parts of a file: what kind of VM is in it? */
+static int read_saved(const char *path, struct saved_info *info)
+{
+    struct saved_reader r;
+    struct saved_config config = { 0 };
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return fail(EXIT_FAILED, "cannot open %s: %s", path, strerror(errno));
+    memset(info, 0, sizeof *info);
+    bool named = false, sized = false, ok = false;
+    static char text[65536 + 1];
+    const char *problem = NULL;
+
+    int result = saved_read_start(&r, fd);
+    while (result == 0 && !ok && (result = saved_next(&r)) == 0) {
+        size_t length = (size_t)r.section.length;
+        if (r.section.type == SAVED_VM_CONFIG && length < sizeof text) {
+            memset(text, 0, sizeof text);
+            result = saved_read(&r, text, length);
+            named = result == 0 && store_parse(text, &info->config);
+        } else if (r.section.type == SAVED_CONFIG && length >= sizeof config) {
+            result = saved_read(&r, &config, sizeof config);
+            sized = result == 0;
+        } else if (r.section.type == SAVED_DISKS) {
+            ok = named && sized && length <= sizeof info->disk &&
+                 length == info->config.disk_count * sizeof info->disk[0] &&
+                 config.device_count >= info->config.disk_count &&
+                 saved_read(&r, info->disk, length) == 0;
+            if (!ok && !r.error)
+                problem = named ? "the file is damaged"
+                                : "it was not saved with this command";
+            info->has_net = config.device_count > info->config.disk_count;
+            if (!ok)
+                break;
+            result = saved_finish(&r);
+            break;
+        }
+        if (result == 0)
+            result = saved_skip(&r);
+    }
+    close(fd);
+    if (ok && result == 0)
+        return 0;
+    if (!problem)
+        problem = r.error ? r.error : "the file is damaged";
+    return fail(EXIT_FAILED, "cannot restore: %s", problem);
+}
+
+/* Make a new disk from the copy that belongs to the snapshot, so that the
+ * snapshot can be used again. */
+static int restore_disk(const char *path, unsigned index,
+                        const struct saved_disk *info, const char *target)
+{
+    char copy[PATH_MAX];
+    struct stat st;
+    uint32_t crc = 0;
+    saved_disk_path(path, index, copy, sizeof copy);
+    int from = open(copy, O_RDONLY | O_CLOEXEC);
+    if (from < 0)
+        return fail(EXIT_FAILED, "cannot open the disk %s: %s", copy,
+                    strerror(errno));
+    int to = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (to < 0) {
+        int error = errno;
+        close(from);
+        return fail(error == EEXIST ? EXIT_REFUSED : EXIT_FAILED,
+                    "cannot create the disk %s: %s", target, strerror(error));
+    }
+    int result = 0;
+    if (fstat(from, &st) < 0 || (uint64_t)st.st_size != info->size)
+        result = fail(EXIT_FAILED, "%s has another size than before", copy);
+    else if (saved_copy_disk(from, to, info->size, &crc) < 0)
+        result = fail(EXIT_FAILED, "cannot copy %s: %s", copy,
+                      strerror(errno));
+    else if (crc != info->copy_crc)
+        result = fail(EXIT_FAILED, "%s is damaged or was changed", copy);
+    close(from);
+    if (close(to) < 0 && !result)
+        result = fail(EXIT_FAILED, "cannot write %s: %s", target,
+                      strerror(errno));
+    if (result)
+        unlink(target);
+    return result;
+}
+
+static bool number_is_free(unsigned number)
+{
+    static char names[MOST_VMS][NAME_MAX_LENGTH + 1];
+    unsigned count = store_list(names, MOST_VMS);
+    for (unsigned i = 0; i < count; i++) {
+        static struct vm_config other;
+        if (store_load(names[i], &other) == 0 && other.number == number)
+            return false;
+    }
+    return count < MOST_VMS;
+}
+
+int command_restore(int argc, char **argv)
+{
+    static struct saved_info info;
+    static struct vm_config old;
+    struct vm_config *c = &info.config;
+    const char *file = NULL, *name = NULL;
+    char path[PATH_MAX];
+    bool no_net = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--no-net") == 0)
+            no_net = true;
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc)
+            name = argv[++i];
+        else if (argv[i][0] == '-')
+            return fail(EXIT_USAGE, "unknown option %s", argv[i]);
+        else if (file)
+            return EXIT_USAGE;
+        else
+            file = argv[i];
+    }
+    if (!file)
+        return EXIT_USAGE;
+    if (name && !store_name_is_valid(name))
+        return fail(EXIT_USAGE, "'%s' is not a valid name", name);
+    if (!realpath(file, path))
+        return fail(EXIT_FAILED, "cannot open %s: %s", file, strerror(errno));
+    int result = read_saved(path, &info);
+    if (result || (result = store_open()) || (result = store_lock()))
+        return result;
+    if (name)
+        strcpy(c->name, name);
+
+    /* A VM that was saved with --stop goes on in its old place. */
+    bool copied = false, same = false;
+    for (unsigned i = 0; i < c->disk_count; i++)
+        copied = copied || info.disk[i].copied;
+    if (store_exists(c->name)) {
+        if (store_is_running(c->name))
+            return fail(EXIT_REFUSED, "'%s' is running. Stop it first, or "
+                                      "choose another name with --name",
+                        c->name);
+        same = !copied && store_load(c->name, &old) == 0 &&
+               old.number == c->number && old.disk_count == c->disk_count;
+        for (unsigned i = 0; same && i < c->disk_count; i++)
+            same = strcmp(old.disk[i], c->disk[i]) == 0;
+        if (!same)
+            return fail(EXIT_REFUSED, "there is another VM named '%s'. Delete "
+                                      "it, or choose another name with --name",
+                        c->name);
+    }
+
+    /* The guest remembers its address, so it can only be used once. */
+    bool own_number = same || number_is_free(c->number);
+    bool own_address = own_number && c->identity == c->number;
+    bool plugged = info.has_net && !no_net && own_address;
+    if (info.has_net && !no_net && !own_address)
+        return fail(EXIT_REFUSED, "another VM has the address of this one. "
+                                  "Delete that VM, or add --no-net");
+    if (plugged && !network_is_up(c->number)) {
+        plugged = false;
+        fprintf(stderr, "vmm: the network is not ready, so '%s' continues "
+                        "without it\n", c->name);
+    }
+    if (!own_number && (c->number = free_number()) == 0)
+        return fail(EXIT_FAILED, "there can be at most %d VMs", MOST_VMS);
+
+    unsigned made = 0;
+    for (; made < c->disk_count && result == 0; made++) {
+        if (!info.disk[made].copied)
+            continue;
+        char target[PATH_MAX];
+        const char *slash = strrchr(path, '/');
+        snprintf(target, sizeof target, "%.*s/%s-disk%u.img",
+                 (int)(slash - path), path, c->name, made + 1);
+        result = restore_disk(path, made, &info.disk[made], target);
+        if (result)
+            break;
+        strcpy(c->disk[made], target);
+    }
+    if (result == 0)
+        result = store_save(c);
+    if (result == 0) {
+        const struct restore restore = { path, info.has_net, plugged };
+        result = start_vm(c, &restore);
+        if (result && !same)
+            store_remove(c->name);
+    }
+    if (result) {                        /* leave nothing behind */
+        for (unsigned i = 0; i < made; i++)
+            if (info.disk[i].copied)
+                unlink(c->disk[i]);
+        return result == EXIT_USAGE ? EXIT_FAILED : result;
+    }
+
+    char address[32];
+    address_of(c, address, sizeof address);
+    if (plugged)
+        printf("'%s' continues. Its address is %s\n", c->name, address);
+    else
+        printf("'%s' continues%s\n", c->name,
+               info.has_net ? " without a network" : "");
+    for (unsigned i = 0; i < c->disk_count; i++)
+        if (info.disk[i].copied)
+            printf("Disk %u is %s\n", i + 1, c->disk[i]);
+    return EXIT_OK;
 }
 
 /* ---- Showing ------------------------------------------------------------- */

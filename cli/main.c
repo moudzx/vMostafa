@@ -23,6 +23,10 @@ static const struct {
     { "resume", command_resume, "NAME", "Continue a frozen VM" },
     { "stop", command_stop, "NAME [--force]",
       "Save the disks of a VM and turn it off" },
+    { "snapshot", command_snapshot, "NAME FILE [--stop]",
+      "Save a VM and its disks. --stop: turn it off, and copy no disks" },
+    { "restore", command_restore, "FILE [--name NAME] [--no-net]",
+      "Continue a saved VM" },
     { "delete", command_delete, "NAME [--yes] [--disks]",
       "Forget a VM. Its disk images are kept, unless --disks is given" },
     { "network", command_network, "up|down|status",
@@ -37,7 +41,7 @@ static void print_help(FILE *f)
         char left[64];
         snprintf(left, sizeof left, "%s %s", commands[i].name,
                  commands[i].arguments);
-        fprintf(f, "  %-31s %s\n", left, commands[i].help);
+        fprintf(f, "  %-38s %s\n", left, commands[i].help);
     }
     fputs("\n"
         "Options of run:\n"

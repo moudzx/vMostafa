@@ -2,18 +2,21 @@
  * A 16550A serial port, the chip behind COM1 in every PC. Linux has a
  * driver for it, so it gives the guest a text console with input.
  *
- * Output goes to stdout, or to the console of a VM in the background. Input is read by a separate thread, which
- * waits when the guest does not collect its characters.
+ * Output goes to stdout, or to the console of a VM in the background. Input
+ * is read by a separate thread, which waits when the guest does not collect
+ * its characters.
  */
 #define _GNU_SOURCE
 #include "vm.h"
 #include "control.h"
+#include "state.h"
 
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -350,6 +353,76 @@ int serial_start_input(struct vm *vm)
     }
     s->thread_running = true;
     return 0;
+}
+
+/* ---- Saving and loading --------------------------------------------------- */
+
+struct saved_serial {
+    uint8_t  ier, lcr, mcr, scratch, divisor[2];
+    uint8_t  fifo_on, can_send_pending, line_high, break_reported;
+    uint16_t input_count;
+    uint16_t input[INPUT_SIZE];
+};
+
+void serial_save(struct vm *vm, struct state_buffer *b)
+{
+    struct serial *s = vm->serial;
+    struct saved_serial out;
+    memset(&out, 0, sizeof out);
+    pthread_mutex_lock(&s->lock);
+    out.ier = s->ier;
+    out.lcr = s->lcr;
+    out.mcr = s->mcr;
+    out.scratch = s->scratch;
+    memcpy(out.divisor, s->divisor, sizeof out.divisor);
+    out.fifo_on = s->fifo_on;
+    out.can_send_pending = s->can_send_pending;
+    out.line_high = s->line_high;
+    out.break_reported = s->break_reported;
+    out.input_count = (uint16_t)s->input_count;
+    for (size_t i = 0; i < s->input_count; i++)
+        out.input[i] = s->input[(s->input_start + i) % INPUT_SIZE];
+    pthread_mutex_unlock(&s->lock);
+    state_put(b, &out, sizeof out);
+}
+
+bool serial_load(struct vm *vm, struct state_cursor *c)
+{
+    struct serial *s = vm->serial;
+    struct saved_serial in;
+    if (!state_take(c, &in, sizeof in) || c->left != 0 ||
+        in.input_count > INPUT_SIZE)
+        return false;
+    pthread_mutex_lock(&s->lock);
+    s->ier = in.ier & 0x0F;
+    s->lcr = in.lcr;
+    s->mcr = in.mcr & 0x1F;
+    s->scratch = in.scratch;
+    memcpy(s->divisor, in.divisor, sizeof s->divisor);
+    s->fifo_on = in.fifo_on != 0;
+    s->can_send_pending = in.can_send_pending != 0;
+    s->line_high = in.line_high != 0;
+    s->break_reported = in.break_reported != 0;
+    s->input_start = 0;
+    s->input_count = in.input_count;
+    memcpy(s->input, in.input, sizeof s->input);
+    pthread_mutex_unlock(&s->lock);
+    return true;
+}
+
+/* KVM forgot who holds the interrupt line. The chips know its level, so
+ * saying it again does not cause a second interrupt. */
+void serial_continue(struct vm *vm)
+{
+    struct serial *s = vm->serial;
+    pthread_mutex_lock(&s->lock);
+    if (s->line_high) {
+        struct kvm_irq_level level = { .irq = SERIAL_IRQ, .level = 1 };
+        if (ioctl(vm->vm_fd, KVM_IRQ_LINE, &level) < 0)
+            error_errno("KVM_IRQ_LINE");
+    }
+    update_line(vm);
+    pthread_mutex_unlock(&s->lock);
 }
 
 /* ---- Create and destroy -------------------------------------------------- */

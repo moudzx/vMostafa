@@ -9,6 +9,7 @@
 #ifndef VIRTIO_H
 #define VIRTIO_H
 
+#include "state.h"
 #include "vm.h"
 
 #include <pthread.h>
@@ -55,10 +56,14 @@ struct virtio_device {
     uint32_t        status;
     uint32_t        interrupt_status;               /* atomic, no lock    */
     uint32_t        features_page, accepted_page, queue_index;
+    bool            frozen;          /* leave guest memory alone          */
 
     /* Called with the lock held. */
     void (*started)(struct virtio_device *dev);
     void (*finish_all)(struct virtio_device *dev);  /* wait for requests  */
+    /* What a device has to save beyond the common part. May be NULL. */
+    void (*save)(struct virtio_device *dev, struct state_buffer *b);
+    bool (*load)(struct virtio_device *dev, struct state_cursor *c);
 };
 
 int  virtio_create(struct virtio_device *dev, struct vm *vm);
@@ -67,6 +72,14 @@ void virtio_destroy(struct virtio_device *dev);
 /* Handle a guest access to the registers. */
 void virtio_access(struct virtio_device *dev, uint64_t offset, uint8_t *data,
                    uint32_t size, bool is_write);
+
+/* While a VM is saved, its devices are frozen: they finish what they have
+ * started, take nothing new and write nothing to guest memory. */
+void virtio_freeze(struct virtio_device *dev);
+void virtio_thaw(struct virtio_device *dev);
+void virtio_save(struct virtio_device *dev, struct state_buffer *b);
+bool virtio_load(struct virtio_device *dev, struct state_cursor *c);
+void virtio_continue(struct virtio_device *dev);     /* after everything */
 
 /* All of these need the lock. */
 bool virtio_running(const struct virtio_device *dev);

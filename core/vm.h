@@ -20,6 +20,9 @@ struct disk;
 struct net;
 struct virtio_device;
 
+#define VM_MOST_MEMORY (3072ull << 20)
+#define VM_MOST_CPUID  256u
+
 #define MAX_DISKS   4
 #define MAX_DEVICES 5             /* four disks and a network card          */
 
@@ -31,6 +34,7 @@ struct vm {
     uint64_t        ram_size;
     struct kvm_run *run;         /* page shared with KVM: why did we exit? */
     size_t          run_size;
+    struct kvm_cpuid2 *cpuid;    /* the CPU features that the guest sees   */
     struct serial  *serial;      /* the serial port, COM1                  */
     struct disk    *disks[MAX_DISKS];
     unsigned        disk_count;
@@ -48,6 +52,9 @@ void  vm_destroy(struct vm *vm);
 int   vm_add_disk(struct vm *vm, const char *path, bool read_only);
 int   vm_add_net(struct vm *vm, const char *tap, const uint8_t mac[6]);
 unsigned vm_device_irq(unsigned index);
+/* Give the guest the features it had before. Fails if this CPU lacks one. */
+int   vm_set_cpuid(struct vm *vm, const struct kvm_cpuid_entry2 *entries,
+                   uint32_t count);
 void *vm_guest_ptr(struct vm *vm, uint64_t address, uint64_t length);
 
 /* boot.c: 64-bit kernels, both our test OS and Linux */
@@ -75,6 +82,11 @@ int   serial_start_input(struct vm *vm);
 int   serial_print(const void *data, size_t size);
 size_t serial_input(struct vm *vm, const uint8_t *data, size_t size);
 bool  serial_send_sysrq(struct vm *vm, char key);
+struct state_buffer;
+struct state_cursor;
+void  serial_save(struct vm *vm, struct state_buffer *buffer);
+bool  serial_load(struct vm *vm, struct state_cursor *cursor);
+void  serial_continue(struct vm *vm);
 
 /* terminal.c: pass every key to the guest while it runs */
 int   terminal_enter_raw(void);
@@ -90,6 +102,7 @@ bool  vcpu_was_stopped(void);
 void  vcpu_pause(void);          /* returns when the guest has stopped */
 void  vcpu_resume(void);
 bool  vcpu_is_paused(void);
+bool  vcpu_has_stopped(void);    /* paused, and really not running     */
 uint64_t vcpu_time_ns(void);     /* CPU time that the guest used       */
 void  vcpu_dump(struct vm *vm);
 

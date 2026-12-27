@@ -130,6 +130,14 @@ bool vcpu_is_paused(void)
     return __atomic_load_n(&pause_requested, __ATOMIC_SEQ_CST);
 }
 
+bool vcpu_has_stopped(void)
+{
+    pthread_mutex_lock(&pause_lock);
+    bool result = paused && active_run && !stop_requested;
+    pthread_mutex_unlock(&pause_lock);
+    return result;
+}
+
 static void set_paused(bool value)
 {
     pthread_mutex_lock(&pause_lock);

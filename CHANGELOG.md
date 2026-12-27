@@ -1,5 +1,16 @@
 # Changes
 
+## Not released yet
+
+**New**
+
+- `vmm snapshot` saves a running VM to a file, and `vmm restore` continues it.
+
+**Fixed**
+
+- `vmm network down` could refuse for up to a second after the last VM had
+  ended.
+
 ## v0.2: disk, network and commands (27 December 2026)
 
 VMs are now useful for real work. A complete Debian with Redis, Nginx and

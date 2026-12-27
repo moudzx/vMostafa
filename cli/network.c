@@ -23,6 +23,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NETWORK        NET_PREFIX "0/24"
@@ -262,10 +263,14 @@ static int network_up(void)
 
 static int network_down(bool force)
 {
-    for (unsigned i = 1; i <= MOST_VMS && !force; i++)
+    /* Linux notices up to a second late that a VM has ended. */
+    for (unsigned i = 1; i <= MOST_VMS && !force; i++) {
+        for (unsigned wait = 0; wait < 100 && tap_is_used(i); wait++)
+            nanosleep(&(struct timespec){ .tv_nsec = 20000000 }, NULL);
         if (tap_is_used(i))
             return fail(EXIT_REFUSED, "a VM is using the network. Stop it "
                                       "first, or add --force");
+    }
     if (!interface_exists(NET_BRIDGE) && !interface_exists(NET_TAP "1")) {
         puts("The network is already down");
         return EXIT_OK;

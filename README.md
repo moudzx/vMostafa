@@ -6,10 +6,11 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.2, milestone 5 of 12. It runs several VMs in the background,
-with disks and a network. They run complete systems such as Debian, or a small
-64-bit OS written from scratch to test the hypervisor. Detecting sick hosts and
-moving VMs are not built yet. See [what is new](CHANGELOG.md).
+**Status:** v0.2, and milestone 6 of 12. It runs several VMs in the
+background, with disks and a network, and can save them to a file and continue
+them later. They run complete systems such as Debian, or a small 64-bit OS
+written from scratch to test the hypervisor. Detecting sick hosts and moving
+VMs are not built yet. See [what is new](CHANGELOG.md).
 
 ![A web page, served from inside a VM](doc/images/website.png)
 
@@ -83,6 +84,8 @@ sudo ./vmm network up            # once after each start of the computer
 | `vmm log NAME` | Print what it wrote to its console |
 | `vmm pause NAME`, `vmm resume NAME` | Freeze a VM and continue it |
 | `vmm stop NAME [--force]` | Turn it off |
+| `vmm snapshot NAME FILE [--stop]` | Save it with a copy of its disks. With `--stop`: turn it off, no copies. |
+| `vmm restore FILE [--name NAME] [--no-net]` | Continue a saved VM |
 | `vmm delete NAME [--yes] [--disks]` | Forget it. Disk images are kept, unless `--disks` is given. |
 | `vmm network up`, `down` or `status` | Prepare the network. `up` and `down` need `sudo`. |
 
@@ -99,6 +102,17 @@ sudo ./vmm network up            # once after each start of the computer
 
 Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found, 4 refused because
 it would not be safe.
+
+### Snapshots
+
+```bash
+./vmm snapshot web web.snap --stop      # save it and turn it off
+./vmm restore web.snap                  # everything continues where it was
+```
+
+Without `--stop`, the VM goes on, and its disks are copied. A snapshot
+contains the memory of the guest, including passwords. More in
+[milestone 6](doc/m6-snapshots.md).
 
 ### A complete Debian
 
@@ -132,6 +146,7 @@ works alone.
 | `--cmd TEXT` | Test OS: the program to run. Linux: extra kernel options. |
 | `--net TAP,MAC` | Network card, connected to a TAP device |
 | `--cpu PERCENT` | Most CPU time of one core (default 100) |
+| `--restore FILE` | Continue a saved VM, instead of `--kernel` |
 | `--timeout SECONDS` | Stop the guest after this time (default: never) |
 
 Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
@@ -191,6 +206,7 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
   version tagged `m4`.
 - [Milestone 5: Network and command line](doc/m5-network-and-commands.md).
   It describes the version tagged `m5`.
+- [Milestone 6: Snapshots](doc/m6-snapshots.md)
 - [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
@@ -215,6 +231,7 @@ The screenshots were taken in an emulated test machine.
 | `core/virtio.c` | Registers and queues of virtio devices |
 | `core/disk.c` | The virtual disk |
 | `core/net.c` | The virtual network card |
+| `core/state.c` | Saves and restores a VM |
 | `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |

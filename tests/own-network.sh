@@ -22,6 +22,6 @@ elif [ "$(id -u)" -eq 0 ]; then
     own="unshare -nm"
 else
     echo "This test needs root rights on this system, to create a network."
-    own="sudo --preserve-env=MINUTES,VMS,REPEATS,KINDS,IMAGE,QUICK unshare -nm"
+    own="sudo --preserve-env=MINUTES,NET_MB,VMS,REPEATS,KINDS,IMAGE,QUICK unshare -nm"
 fi
 exec $own env "PATH=$PATH" bash "$0" --inside "$@"

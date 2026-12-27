@@ -10,6 +10,7 @@
 #include "disk.h"
 #include "json.h"
 #include "net.h"
+#include "state.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -28,7 +29,8 @@
 
 #define MOST_LOG     (4u << 20)          /* then start a new console file */
 #define REPLAY       4096                /* old text for a new console    */
-#define LINE         1024
+#define LINE         8192                /* a file name can be long       */
+#define MOST_CONFIG  65536
 
 static struct {
     bool      active;
@@ -37,6 +39,13 @@ static struct {
     int64_t   started;
     pthread_t thread, stop_thread;
     bool      thread_running, stop_thread_running;
+    pthread_t save_thread;
+    bool      save_thread_running, saving;           /* saving is atomic */
+    struct {
+        int  client_fd;
+        char file[4096];
+        bool stop;
+    } save;
 
     pthread_mutex_t lock;                /* protects the console          */
     int       log_fd, console_fd;
@@ -75,13 +84,18 @@ static bool write_all(int fd, const void *data, size_t size)
     return true;
 }
 
-static int open_log(void)
+static int open_log(bool keep)
 {
     control.log_fd = openat(control.folder_fd, CONTROL_CONSOLE,
-                            O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+                            O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC |
+                            (keep ? 0 : O_TRUNC), 0600);
     control.log_size = 0;
-    return control.log_fd < 0 ? error_errno("cannot create the console file")
-                              : 0;
+    if (control.log_fd < 0)
+        return error_errno("cannot create the console file");
+    off_t end = lseek(control.log_fd, 0, SEEK_END);
+    if (end > 0)
+        control.log_size = (uint64_t)end;
+    return 0;
 }
 
 /* Called by the guest's CPU, so it must never wait for long. */
@@ -92,7 +106,7 @@ void control_console_output(const void *data, size_t size)
         close(control.log_fd);
         renameat(control.folder_fd, CONTROL_CONSOLE,
                  control.folder_fd, CONTROL_CONSOLE ".1");
-        open_log();
+        open_log(false);
     }
     if (control.log_fd >= 0 && write_all(control.log_fd, data, size))
         control.log_size += size;
@@ -219,6 +233,65 @@ static void *stop_guest(void *unused)
     return NULL;
 }
 
+/* ---- Saving the VM ------------------------------------------------------- */
+
+static bool is_saving(void)
+{
+    return __atomic_load_n(&control.saving, __ATOMIC_SEQ_CST);
+}
+
+/* What the vmm command knows about this VM. It goes into the file too. */
+static char *read_config(void)
+{
+    int fd = openat(control.folder_fd, CONTROL_CONFIG, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    char *text = calloc(1, MOST_CONFIG + 1);
+    ssize_t n = text ? read(fd, text, MOST_CONFIG) : -1;
+    close(fd);
+    if (n <= 0) {
+        free(text);
+        return NULL;
+    }
+    return text;
+}
+
+/* It can take seconds, so it has a thread of its own. The client waits for
+ * the answer. */
+static void *save_vm(void *unused)
+{
+    (void)unused;
+    int fd = control.save.client_fd;
+    int64_t start = now_ns();
+    uint64_t bytes = 0;
+    bool was_paused = vcpu_is_paused();
+
+    vcpu_pause();
+    const char *error = "the VM has just ended";
+    if (vcpu_has_stopped()) {
+        char *config = read_config();
+        error = state_save(control.vm, control.save.file, !control.save.stop,
+                           config, &bytes);
+        free(config);
+    }
+    int64_t paused = (now_ns() - start) / 1000000;
+    if (!error && control.save.stop)
+        vcpu_request_stop();
+    else if (!was_paused)
+        vcpu_resume();
+    if (error)
+        error_msg("cannot save the VM: %s", error);
+    __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+
+    if (error)
+        dprintf(fd, "{\"ok\": false, \"error\": \"%s\"}\n", error);
+    else
+        dprintf(fd, "{\"ok\": true, \"bytes\": %llu, \"paused_ms\": %lld}\n",
+                (unsigned long long)bytes, (long long)paused);
+    close(fd);
+    return NULL;
+}
+
 /* ---- Commands ------------------------------------------------------------ */
 
 static void reply(int fd, const char *error, FILE *body, char **text)
@@ -257,6 +330,7 @@ static void reply_status(int fd)
     }
     bool first = false;                  /* "ok" is already there */
     json_text(f, &first, "state", control.stop_thread_running ? "stopping"
+                                  : is_saving() ? "saving"
                                   : vcpu_is_paused() ? "paused" : "running");
     json_number(f, &first, "pid", getpid());
     json_number(f, &first, "uptime_ms",
@@ -305,10 +379,35 @@ static bool read_line(int fd, char *line, size_t size)
     return false;
 }
 
-/* Returns true if the connection must stay open: it is the console now. */
+static bool start_saving(int fd, const char *line)
+{
+    long long stop = 0;
+    if (!json_get_text(line, "file", control.save.file,
+                       sizeof control.save.file) ||
+        control.save.file[0] != '/') {
+        reply(fd, "the name of the file is missing", NULL, NULL);
+        return false;
+    }
+    json_get_number(line, "stop", &stop);
+    if (control.save_thread_running)         /* an older one, long done */
+        pthread_join(control.save_thread, NULL);
+    control.save.client_fd = fd;
+    control.save.stop = stop;
+    __atomic_store_n(&control.saving, true, __ATOMIC_SEQ_CST);
+    control.save_thread_running =
+        pthread_create(&control.save_thread, NULL, save_vm, NULL) == 0;
+    if (!control.save_thread_running) {
+        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+        reply(fd, "cannot start a thread", NULL, NULL);
+    }
+    return control.save_thread_running;
+}
+
+/* Returns true if the connection must stay open: somebody else has it now. */
 static bool handle_client(int fd)
 {
-    char line[LINE], command[32];
+    static char line[LINE];              /* only one thread is here */
+    char command[32];
     struct timeval limit = { .tv_sec = 2 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
@@ -336,6 +435,10 @@ static bool handle_client(int fd)
         return true;
     } else if (stopping) {
         reply(fd, "the VM is stopping", NULL, NULL);
+    } else if (is_saving()) {
+        reply(fd, "the VM is being saved", NULL, NULL);
+    } else if (strcmp(command, "snapshot") == 0) {
+        return start_saving(fd, line);
     } else if (strcmp(command, "pause") == 0) {
         vcpu_pause();
         reply(fd, NULL, NULL, NULL);
@@ -396,7 +499,7 @@ static void *control_thread(void *unused)
 
 /* ---- Create and destroy -------------------------------------------------- */
 
-int control_open(const char *folder)
+int control_open(const char *folder, bool keep)
 {
     control.folder_fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (control.folder_fd < 0)
@@ -425,7 +528,7 @@ int control_open(const char *folder)
     control.end_fd = eventfd(0, EFD_CLOEXEC);
     if (control.end_fd < 0)
         return error_errno("eventfd");
-    if (open_log() < 0)
+    if (open_log(keep) < 0)
         return -1;
     control.active = true;
     return 0;
@@ -460,6 +563,8 @@ void control_finish(int result)
         pthread_join(control.thread, NULL);
     if (control.stop_thread_running)
         pthread_join(control.stop_thread, NULL);
+    if (control.save_thread_running)
+        pthread_join(control.save_thread, NULL);
     console_close();
 
     int fd = openat(control.folder_fd, CONTROL_RESULT,
