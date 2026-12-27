@@ -37,6 +37,10 @@ static const struct {
       "Let this host send and receive VMs. See below" },
     { "controller", command_controller, "start|stop|status|run [--listen IP:PORT]",
       "The service that remembers where each VM is" },
+    { "lab", command_lab, "up|down|status|disk|exec ...",
+      "Simulated hosts on this computer. See below" },
+    { "fault", command_fault, "inject HOST FAULT STRENGTH [--for SECONDS] | "
+      "clear [HOST] | list", "Make a host of the lab sick, or healthy again" },
     { "network", command_network, "up|down|status",
       "Prepare the network for VMs. up and down need sudo" },
 };
@@ -76,6 +80,13 @@ static void print_help(FILE *f)
         "  --listen IP        address for other hosts (default 127.0.0.1)\n"
         "  --mem SIZE         most memory for all VMs (default: no limit)\n"
         "\n"
+        "The lab:\n"
+        "  sudo vmm lab up [--hosts 3] [--cpus 2] [--mem 2G]\n"
+        "  vmm lab disk NAME --size SIZE | --image FILE | --remove\n"
+        "  vmm lab exec HOST COMMAND...   HOST can also be: switch\n"
+        "  vmm lab down [--force]\n"
+        "  vmm --host lab1 COMMAND...     any command above, on that host\n"
+        "\n"
         "Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found,\n"
         "            4 refused, because it would not be safe\n", f);
 }
@@ -90,6 +101,13 @@ int main(int argc, char **argv)
         strcmp(argv[1], "-h") == 0) {
         print_help(stdout);
         return EXIT_OK;
+    }
+    if (strcmp(argv[1], "--host") == 0) {
+        if (argc < 4)
+            return fail(EXIT_USAGE, "usage: vmm --host NAME COMMAND");
+        const char *host = argv[2];
+        argv[2] = "vmm";
+        return lab_run(host, argc - 2, argv + 2);
     }
     for (size_t i = 0; i < COMMANDS; i++) {
         if (strcmp(argv[1], commands[i].name) != 0)

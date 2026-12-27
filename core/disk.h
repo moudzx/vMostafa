@@ -22,6 +22,7 @@ int  disk_describe(struct disk *disk, struct saved_disk *info);
  * from one process to the other. */
 int  disk_lock(struct disk *disk);
 void disk_unlock(struct disk *disk);
+void disk_forget_cache(struct disk *disk);
 void disk_count_bytes(struct disk *disk, uint64_t *read_bytes,
                       uint64_t *written_bytes);
 

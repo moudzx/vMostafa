@@ -660,9 +660,11 @@ static int check_config(struct incoming *in, struct vm *vm)
  * them back, but Linux may need a moment. */
 static int take_over(struct vm *vm)
 {
-    for (unsigned i = 0; i < vm->disk_count; i++)
+    for (unsigned i = 0; i < vm->disk_count; i++) {
         if (disk_lock(vm->disks[i]) < 0)
             return -1;
+        disk_forget_cache(vm->disks[i]);
+    }
     return vm->net && net_is_plugged(vm->net) ? net_plug(vm->net) : 0;
 }
 

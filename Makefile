@@ -2,7 +2,7 @@ CC      ?= gcc
 OBJCOPY ?= objcopy
 CFLAGS  ?= -O2 -g
 
-HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore
+HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore -Icli
 GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
                -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
                -mgeneral-regs-only -fcf-protection=none \
@@ -12,22 +12,22 @@ GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
                -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
 CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c common/cluster.c
-CLI_SRC    := $(wildcard cli/*.c) common/json.c common/saved.c common/cluster.c
-HEADERS    := $(wildcard core/*.h cli/*.h common/*.h) include/vmm_abi.h
+CLI_SRC    := $(wildcard cli/*.c lab/*.c) common/json.c common/saved.c common/cluster.c
+HEADERS    := $(wildcard core/*.h cli/*.h common/*.h lab/*.h) include/vmm_abi.h
 TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/interrupts.c testos/memory.c testos/virtio.c \
                 testos/disk.c testos/net.c testos/disktest.c \
                 testos/nettest.c testos/abuse.c testos/selftest.c \
                 testos/main.c)
 
-.PHONY: all run linux guest test fuzz debian test-apps compare soak install uninstall clean
+.PHONY: all run linux guest test test-lab fuzz debian test-apps compare soak install uninstall clean
 all: vmm-run vmm build/testos.bin
 
 vmm-run: $(CORE_SRC) $(HEADERS)
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS)
 
 vmm: $(CLI_SRC) $(HEADERS)
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CLI_SRC) $(LDFLAGS)
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CLI_SRC) $(LDFLAGS) -lm
 
 build:
 	mkdir -p build
@@ -86,6 +86,14 @@ build/netcheck: tests/netcheck.c | build
 build/damage: tests/damage.c common/saved.c common/saved.h | build
 	$(CC) $(HOST_FLAGS) -O2 -o $@ tests/damage.c common/saved.c
 
+# Measures the hosts of the lab.
+build/labprobe: tests/labprobe.c | build
+	$(CC) $(HOST_FLAGS) -O2 -pthread -o $@ $<
+
+# The fault lab. It needs root rights, so it is not part of "make test".
+test-lab: all build/netcheck build/labprobe
+	bash tests/m8.sh
+
 # Measures disk and network, in our VMs and in those of QEMU.
 build/bench: tests/bench.c | build
 	$(CC) $(HOST_FLAGS) -O2 -static -pthread -o $@ $<
@@ -113,7 +121,7 @@ build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
 
 build/vmm-checked: $(CLI_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
-	      -fno-sanitize-recover=all -o $@ $(CLI_SRC)
+	      -fno-sanitize-recover=all -o $@ $(CLI_SRC) -lm
 
 # A hypervisor that can be broken at exact points. Only for the tests.
 build/faults/vmm-run: $(CORE_SRC) $(HEADERS) | build

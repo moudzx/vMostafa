@@ -571,6 +571,13 @@ int disk_lock(struct disk *d)
     return take_lock(d);
 }
 
+/* Another host has written to this disk. What our cache knows about it may be
+ * old. */
+void disk_forget_cache(struct disk *d)
+{
+    posix_fadvise(d->fd, 0, 0, POSIX_FADV_DONTNEED);
+}
+
 void disk_unlock(struct disk *d)
 {
     flock(d->fd, LOCK_UN);
@@ -582,8 +589,9 @@ int disk_describe(struct disk *d, struct saved_disk *info)
     if ((!d->read_only && fsync(d->fd) < 0) || fstat(d->fd, &st) < 0)
         return error_errno("cannot save the disk");
     info->size = d->size;
-    info->mtime_s = st.st_mtim.tv_sec;
-    info->mtime_ns = st.st_mtim.tv_nsec;
+    /* The time of a block device says nothing about its content. */
+    info->mtime_s = S_ISBLK(st.st_mode) ? 0 : st.st_mtim.tv_sec;
+    info->mtime_ns = S_ISBLK(st.st_mode) ? 0 : st.st_mtim.tv_nsec;
     return 0;
 }
 

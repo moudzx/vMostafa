@@ -214,6 +214,21 @@ static void take_down(void)
     unlink(FORWARD_BEFORE);
 }
 
+size_t network_batch(char *text, size_t size, const char *address,
+                     unsigned long owner)
+{
+    size_t used = (size_t)snprintf(text, size,
+        "link add " NET_BRIDGE " type bridge\n"
+        "addr add %s/24 dev " NET_BRIDGE "\n"
+        "link set " NET_BRIDGE " up\n", address);
+    for (unsigned i = 1; i <= MOST_TAPS; i++)
+        used += (size_t)snprintf(text + used, size - used,
+            "tuntap add dev " NET_TAP "%u mode tap user %lu\n"
+            "link set " NET_TAP "%u master " NET_BRIDGE " up\n",
+            i, owner, i);
+    return used;
+}
+
 static int network_up(void)
 {
     if (network_is_up(1)) {
@@ -232,15 +247,9 @@ static int network_up(void)
     unsigned long owner = user ? strtoul(user, NULL, 10) : getuid();
 
     char batch[16384];
-    size_t used = (size_t)snprintf(batch, sizeof batch,
-        "link add " NET_BRIDGE " address 02:76:6d:00:00:01 type bridge\n"
-        "addr add " NET_PREFIX "1/24 dev " NET_BRIDGE "\n"
-        "link set " NET_BRIDGE " up\n");
-    for (unsigned i = 1; i <= MOST_TAPS; i++)
-        used += (size_t)snprintf(batch + used, sizeof batch - used,
-            "tuntap add dev " NET_TAP "%u mode tap user %lu\n"
-            "link set " NET_TAP "%u master " NET_BRIDGE " up\n",
-            i, owner, i);
+    size_t used = network_batch(batch, sizeof batch, NET_PREFIX "1", owner);
+    snprintf(batch + used, sizeof batch - used,
+             "link set " NET_BRIDGE " address 02:76:6d:00:00:01\n");
     const char *const ip[] = { "ip", "-batch", "-", NULL };
     if (!run(batch, false, ip)) {
         take_down();

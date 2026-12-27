@@ -66,6 +66,7 @@ int daemon_stop(const char *path)
  * waits for daemon_ready, or for the end of the new one, and exits.
  */
 static int ready_fd = -1, log_fd = -1;
+const char *daemon_greeting;                 /* printed when it is ready */
 
 int daemon_start(const char *log)
 {
@@ -83,6 +84,10 @@ int daemon_start(const char *log)
         do
             n = read(ready[0], &byte, 1);
         while (n < 0 && errno == EINTR);
+        if (n == 1 && byte == EXIT_OK && daemon_greeting) {
+            fputs(daemon_greeting, stdout);
+            fflush(stdout);
+        }
         _exit(n == 1 ? byte : EXIT_FAILED);
     }
     setsid();
@@ -105,6 +110,15 @@ void daemon_ready(void)
     char ok = EXIT_OK;
     if (ready_fd >= 0 && write(ready_fd, &ok, 1) != 1)
         fail(EXIT_FAILED, "nobody waits for this service");
+    if (ready_fd >= 0)
+        close(ready_fd);
+    ready_fd = -1;
+}
+
+void daemon_forget(void)
+{
+    if (log_fd >= 0)
+        dup2(log_fd, 2);
     if (ready_fd >= 0)
         close(ready_fd);
     ready_fd = -1;

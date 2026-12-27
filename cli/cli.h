@@ -105,7 +105,9 @@ int  daemon_lock(const char *path);
 int  daemon_pid(const char *path);
 int  daemon_stop(const char *path);
 int  daemon_start(const char *log);
+extern const char *daemon_greeting;      /* printed when it is ready */
 void daemon_ready(void);
+void daemon_forget(void);                /* another process will report */
 void service_say(const char *format, ...)
     __attribute__((format(printf, 1, 2)));
 
@@ -126,6 +128,15 @@ int  cluster_forget(const struct vm_config *config);
 /* network.c */
 int  command_network(int argc, char **argv);
 bool network_is_up(unsigned number);
+/* Commands for "ip" that make the bridge with all TAPs of a host. */
+size_t network_batch(char *text, size_t size, const char *address,
+                     unsigned long owner);
 void network_dns(char *address, size_t size);
+
+/* lab/commands.c: simulated hosts */
+int  command_lab(int argc, char **argv);
+int  command_fault(int argc, char **argv);
+/* Run a program inside a host of the lab. "vmm" is this program. */
+int  lab_run(const char *host, int argc, char **argv);
 
 #endif
