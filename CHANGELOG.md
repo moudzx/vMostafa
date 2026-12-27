@@ -1,5 +1,21 @@
 # Changes
 
+## Not released yet
+
+**New**
+
+- `vmm lab` creates three simulated hosts on one computer, and `vmm fault`
+  makes them sick in six different ways. `vmm --host lab1 ...` runs any command
+  on one of them.
+
+## v0.3.1: a VM could freeze (27 December 2026)
+
+**Fixed**
+
+- In rare cases, a VM did nothing any more after it had moved or was restored,
+  because it had been saved in the middle of an interrupt. Everybody who uses
+  v0.3 should update.
+
 ## v0.3: snapshots and live migration (27 December 2026)
 
 A running VM can now be saved to a file, or moved to another host while its

@@ -227,6 +227,17 @@ before the pause begins.
 it in a table before it checked the number. The build with memory checks found
 this.
 
+**A VM that slept forever.** Found after v0.3 was released, and fixed in v0.3.1.
+On the laptop, one of 89 VMs in the failure test moved correctly and then did
+nothing any more. A timer interrupts the guest with a short pulse: a line goes
+up, and down again a microsecond later. The VM had been saved exactly between
+the two. On the new host, the line was up already, so the next pulse was not
+noticed, and KVM's timer waited forever for an answer. This could also happen
+after `vmm restore`. All these lines start low now. A new test puts the VM into
+exactly this moment. Without the change, 2 of 3 VMs stopped. With it, none did.
+Then 700 quick moves in the emulated machine and 240 failures on the laptop went
+well.
+
 **Hypercalls.** The results that the hypervisor writes for the test OS were
 almost forgotten in the list of changed pages.
 

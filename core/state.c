@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "state.h"
 #include "disk.h"
+#include "fault.h"
 #include "virtio.h"
 
 #include <errno.h>
@@ -296,6 +297,39 @@ static bool load_vcpu(struct vm *vm, struct state_cursor *c, uint64_t away_ns)
 
 /* ---- Interrupt chips, timer and clock ------------------------------------ */
 
+#ifdef VMM_FAULTS
+/* For a test: as if every line were in the middle of a pulse. */
+static void raise_lines(struct kvm_irqchip *chip)
+{
+    if (chip->chip_id == KVM_IRQCHIP_IOAPIC)
+        chip->chip.ioapic.irr = 0xFFFFFF;
+    else
+        chip->chip.pic.last_irr = 0xFF;
+}
+#else
+#define raise_lines(chip) ((void)0)
+#endif
+
+/*
+ * Timers and devices interrupt with a short pulse: a line goes up and down
+ * again. The chips look for the moment when it goes up. If we saved them just
+ * between the two, the line would stay up here, and the next pulse would not
+ * be noticed. The timer of KVM would then even wait forever for an answer. So
+ * all these lines start low. If one interrupt comes twice, that does no harm.
+ * The serial port, which holds its line, raises it again in serial_continue.
+ */
+static void lower_lines(struct kvm_irqchip *chip)
+{
+    if (chip->chip_id != KVM_IRQCHIP_IOAPIC) {
+        chip->chip.pic.last_irr = 0;
+        return;
+    }
+    struct kvm_ioapic_state *io = &chip->chip.ioapic;
+    for (unsigned i = 0; i < KVM_IOAPIC_NUM_PINS; i++)
+        if (!io->redirtbl[i].fields.trig_mode)
+            io->irr &= ~(1u << i);
+}
+
 static bool save_platform(struct vm *vm, struct state_buffer *b)
 {
     for (uint32_t i = 0; i < KVM_NR_IRQCHIPS; i++) {
@@ -304,6 +338,8 @@ static bool save_platform(struct vm *vm, struct state_buffer *b)
         chip.chip_id = i;
         if (!KVM(vm->vm_fd, KVM_GET_IRQCHIP, &chip))
             return false;
+        if (fault_lie("pulse"))              /* the worst possible moment */
+            raise_lines(&chip);
         state_put(b, &chip, sizeof chip);
     }
     struct kvm_pit_state2 pit;
@@ -324,8 +360,10 @@ static bool load_platform(struct vm *vm, struct state_cursor *c,
 {
     for (uint32_t i = 0; i < KVM_NR_IRQCHIPS; i++) {
         struct kvm_irqchip chip;
-        if (!state_take(c, &chip, sizeof chip) || chip.chip_id != i ||
-            !KVM(vm->vm_fd, KVM_SET_IRQCHIP, &chip))
+        if (!state_take(c, &chip, sizeof chip) || chip.chip_id != i)
+            return false;
+        lower_lines(&chip);
+        if (!KVM(vm->vm_fd, KVM_SET_IRQCHIP, &chip))
             return false;
     }
     struct kvm_pit_state2 pit;

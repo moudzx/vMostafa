@@ -3,7 +3,7 @@
  *
  *   plan          "POINT ACTION": what shall happen, once
  *   source, destination, controller       numbers of the processes
- *   lie           "cpu" or "version": pretend that something does not fit
+ *   lie           "cpu", "version" or "pulse": pretend something
  *   witness       everything that any copy of the VM ever printed
  *
  * ACTION is one of these three processes, which is then killed, or "cut",

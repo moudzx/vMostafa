@@ -101,6 +101,31 @@ on A host stop
 on B host stop
 on A host start
 on B host start
+# A timer tick is a short pulse. "pulse" pretends that every line was just in
+# the middle of one when the VM was saved. The VM must not sleep forever.
+ok=1
+at=A
+echo pulse >"$VMM_FAULT/lie"
+on A run --name pulse --no-net --kernel $testos --mem 16M \
+    --disk "$work/fault.img" --cmd "counter 0 5"
+wait_log A pulse "count 3" || ok=0
+for _ in $(seq 10); do
+    [ "$ok" -eq 1 ] && { move pulse --pause 1000 || ok=0; }
+    lines=$(log_of "$at" pulse | wc -l)
+    for _ in $(seq 60); do
+        [ "$(log_of "$at" pulse | wc -l)" -gt $((lines + 3)) ] && break
+        sleep 0.05
+    done
+    [ "$(log_of "$at" pulse | wc -l)" -gt $((lines + 3)) ] || ok=0
+done
+rm -f "$VMM_FAULT/lie"
+if [ "$ok" -eq 1 ]; then
+    pass "a VM goes on after 10 moves in the middle of an interrupt"
+else
+    fail "a VM stops after a move in the middle of an interrupt"
+fi
+on "$at" stop pulse --force
+
 points="connected arrived prepared first-round paused last-memory before-end
         given-away loaded asking granted running"
 cases=0
