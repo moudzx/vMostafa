@@ -394,7 +394,7 @@ bool state_save_config(struct vm *vm, struct state_buffer *b)
     struct saved_config c = {
         .ram_size = vm->ram_size, .guest = vm->guest,
         .device_count = vm->device_count, .pci_address = vm->pci_address,
-        .tsc_khz = (uint32_t)ioctl(vm->vcpu_fd, KVM_GET_TSC_KHZ, 0),
+        .tsc_khz = (uint32_t)vm->tsc_khz,
         .cpuid_count = vm->cpuid->nent,
     };
     state_put(b, &c, sizeof c);

@@ -42,8 +42,9 @@ Use the address that `vmm run` prints. The ping goes on during both moves.
 | `vmm migrate NAME --to HOST` | Move a running VM |
 | `vmm migrate NAME --cancel` | Stop a migration that is going on |
 
-`migrate` has two options. `--pause MS` is the longest pause that is fine
-(default 200). `--speed MB` limits the speed, so that a migration does not fill
+`migrate` has three options. `--pause MS` is the longest pause that is fine
+(default 200). `--at-most MS` accepts a longer one, but only if the VM is so busy
+that it does not get shorter. `--speed MB` limits the speed, so that a migration does not fill
 the network.
 
 After each start of the computer, start the controller and the hosts again.
@@ -70,7 +71,8 @@ is sent while the VM runs:
    address is now.
 
 If the VM changes memory faster than it can be sent, this never ends. Then the
-VM is slowed down, first by 20%, and at most by 80%. If that does not help
+VM is slowed down, first by 20%, and at most by 90% of the processor time that
+it used until then. If that does not help
 within 30 rounds, the migration is given up, and the VM stays where it is.
 
 ### Finding changed memory
@@ -180,7 +182,7 @@ FAULTS=25 MOVES=200 bash tests/m7.sh
   their host, as expected.
 - A VM that changed 3,985 MB per second was slowed down, but still could not
   move within 200 ms. It stayed, and was as fast as before afterwards. With a
-  longer pause, it moved.
+  longer pause, it moved. Since v0.4 it moves without that.
 - An idle VM was paused for 10 ms and 6 ms. A ping every 200 ms lost none of
   60 packets during both moves.
 
@@ -237,6 +239,12 @@ after `vmm restore`. All these lines start low now. A new test puts the VM into
 exactly this moment. Without the change, 2 of 3 VMs stopped. With it, none did.
 Then 700 quick moves in the emulated machine and 240 failures on the laptop went
 well.
+
+**Slower than what?** Found with v0.3.1. A VM could be slowed down to 20% of a
+processor. But a VM can change 100 MB per second with only 3% of a processor.
+So nothing changed for it, and it could never move. A sick host in
+[milestone 9](m9-rules.md) showed that. Now it is slowed down compared with what
+it used before.
 
 **Hypercalls.** The results that the hypervisor writes for the test OS were
 almost forgotten in the list of changed pages.

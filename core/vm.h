@@ -8,6 +8,8 @@
 
 #include <linux/kvm.h>
 
+#include "counters.h"
+
 /* What runs in the VM. It decides how strict the hypervisor is. */
 enum guest_type {
     GUEST_DEMO,                  /* 16-bit program from milestone 1        */
@@ -47,6 +49,8 @@ struct vm {
                                  /* use its disks and network yet          */
     bool            logging;     /* remember which memory was changed      */
     uint64_t       *changed;     /* by our devices, one bit for each page  */
+    int             tsc_khz;     /* set before the guest runs: afterwards, */
+                                 /* asking KVM would wait for the guest    */
     unsigned long   exits;       /* VM exits handled by this process       */
 };
 
@@ -127,10 +131,16 @@ void  vcpu_pause(void);          /* returns when the guest has stopped */
 void  vcpu_resume(void);
 bool  vcpu_is_paused(void);
 void  vcpu_start_paused(void);   /* before vcpu_run */
-void  vcpu_slow_down(unsigned percent);          /* 0: full speed again */
+/* Slower than it is now: "used" is the CPU time that it usually takes, per
+ * mille of one CPU. 0 percent: full speed again. */
+void  vcpu_slow_down(unsigned percent, unsigned used);
 bool  vcpu_has_stopped(void);    /* paused, and really not running     */
 uint64_t vcpu_time_ns(void);     /* CPU time that the guest used       */
+int   vcpu_set_limit(unsigned percent);  /* 100: no limit */
 void  vcpu_dump(struct vm *vm);
+
+/* control.c: never NULL, but nobody sees it if the VM has no folder */
+extern struct vm_counters *counters;
 
 /* vm.c: error messages. The first two return -1, so callers can return them. */
 int   error_errno(const char *what);

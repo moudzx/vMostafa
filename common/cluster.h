@@ -30,6 +30,7 @@ struct cluster_request {
     const char *op;
     long long   vm, migration, number, avoid;
     const char *name, *to, *address;
+    const char *report;                  /* what the host has measured */
 };
 /*
  * Returns 1 if the controller agreed, 0 if it refused, or -1 if it did not

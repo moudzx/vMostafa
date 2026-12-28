@@ -6,12 +6,13 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.3, and milestone 8 of 12. It runs several VMs in the
-background, with disks and a network. It can save them to a file, and move them
-to another host while they run. They run complete systems such as Debian, or a
-small 64-bit OS written from scratch to test the hypervisor. Detecting sick
-hosts is not built yet, and moving VMs was only tested between hosts on one
-computer. See [what is new](CHANGELOG.md).
+**Status:** v0.4, milestone 9 of 12. It runs several VMs in the background,
+with disks and a network. They run complete systems such as Debian, or a small
+64-bit OS written from scratch to test the hypervisor. It can save them to a
+file, move them to another host while they run, and do that by itself when a
+host is sick. All of this was only tested between simulated hosts on one
+computer, and connections between hosts are not encrypted yet. So it is not
+ready for real servers. See [what is new](CHANGELOG.md).
 
 ![A web page, served from inside a VM](doc/images/website.png)
 
@@ -92,6 +93,10 @@ sudo ./vmm network up            # once after each start of the computer
 | `vmm hosts` | Show all hosts, and where each VM is |
 | `vmm host start`, `stop` or `status` | Let this host send and receive VMs |
 | `vmm controller start`, `stop` or `status` | The service that remembers where each VM is |
+| `vmm mode off`, `advise` or `auto` | What to do about sick hosts |
+| `vmm watch`, `vmm why HOST` | Follow what happens, and why |
+| `vmm clear HOST` | A host that was sick may get VMs again |
+| `vmm limit NAME PERCENT` | Change the CPU limit of a running VM |
 | `vmm lab ...`, `vmm fault ...` | Simulated hosts that can be made sick. See below. |
 | `vmm delete NAME [--yes] [--disks]` | Forget it. Disk images are kept, unless `--disks` is given. |
 | `vmm network up`, `down` or `status` | Prepare the network. `up` and `down` need `sudo`. |
@@ -138,6 +143,23 @@ Connections to the VM stay open. Whatever fails on the way, it never runs
 twice. How that works, and what is not safe yet, is in
 [milestone 7](doc/m7-live-migration.md).
 
+### Hosts that are sick, but not dead
+
+A disk that answers a hundred times slower than yesterday, a bad cable, a
+processor that is too hot: such a host still answers, so nobody notices. `vmm`
+compares all hosts with each other, once per second:
+
+```bash
+./vmm mode auto        # VMs leave a sick host by themselves
+./vmm watch            # follow what happens
+./vmm why lab1         # why does it think so?
+```
+
+The default is `advise`: it tells you what to do, and does nothing. Two hosts
+are enough for a verdict, but it is much more certain from three on. How it
+decides is in [milestone 9](doc/m9-rules.md). The easiest way to try it is the
+lab:
+
 ### The fault lab
 
 Three simulated hosts on this computer, which can be made sick on purpose:
@@ -147,7 +169,7 @@ sudo ./vmm lab up
 ./vmm lab disk web --size 256M
 ./vmm --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
 ./vmm fault inject lab1 disk-delay severe     # lab1 has a slow disk now
-./vmm --host lab1 migrate web --to lab2       # so leave it
+./vmm --host lab1 migrate web --to lab2       # so leave it. Or: ./vmm mode auto
 ./vmm lab down
 ```
 
@@ -248,6 +270,7 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 - [Milestone 6: Snapshots](doc/m6-snapshots.md)
 - [Milestone 7: Live migration](doc/m7-live-migration.md)
 - [Milestone 8: Fault lab](doc/m8-fault-lab.md)
+- [Milestone 9: Rules and automatic moves](doc/m9-rules.md)
 - [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
@@ -275,6 +298,7 @@ The screenshots were taken in an emulated test machine.
 | `core/state.c` | Saves and restores a VM |
 | `core/migrate.c`, `core/stream.c` | Move a running VM |
 | `core/fault.c` | Breaks something on purpose, for tests only |
+| `detect/` | Which host is sick, and what to do about it |
 | `lab/` | The fault lab |
 | `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |

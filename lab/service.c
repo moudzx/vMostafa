@@ -227,6 +227,16 @@ static void become_user(const struct host *h, const char *folder,
     setenv("VMM_HOME", text, 1);
     snprintf(text, sizeof text, "%.3900s/controller", lab.folder);
     setenv("VMM_CONTROLLER_HOME", text, 1);
+    /* How large this host is, which nobody can see from inside. Its faults
+     * are not told: they have to be found. */
+    if (h != &hosts[0]) {
+        snprintf(text, sizeof text, "/vmm-lab/%s", h->name);
+        setenv("VMM_LAB_GROUP", text, 1);
+        snprintf(text, sizeof text, "%u", lab.cpus);
+        setenv("VMM_LAB_CPUS", text, 1);
+        snprintf(text, sizeof text, "%u", lab.memory_mb);
+        setenv("VMM_LAB_MEMORY", text, 1);
+    }
     if (chdir(folder) < 0 && chdir("/") < 0)
         _exit(EXIT_FAILED);
 }

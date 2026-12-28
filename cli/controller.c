@@ -36,7 +36,7 @@
 #define MOST_HOSTS      32
 #define MOST_MOVES      1024                 /* finished ones we remember */
 #define MOST_CLIENTS    64
-#define MOST_QUESTION   8192
+#define MOST_QUESTION   16384
 #define OFFLINE_MS      6000                 /* a host says hello every 2 s */
 
 /* ---- What it knows ------------------------------------------------------- */
@@ -122,6 +122,8 @@ static bool is_online(const struct host *h)
  *   C ID                             the migration was cancelled
  *   S or X instead of M              an old one that has moved or not
  *   N VM MIGRATION                   the last numbers that were given out
+ *
+ * and some about automatic moves, see cli/automation.c.
  */
 static bool apply(const char *line)
 {
@@ -182,7 +184,7 @@ static bool apply(const char *line)
         last_move = vm;
         return true;
     }
-    return false;
+    return automation_apply(line);
 }
 
 static bool write_line(int fd, const char *line)
@@ -271,7 +273,7 @@ static int open_journal(const char *path)
         ok = write_line(fd, line);
     }
     snprintf(line, sizeof line, "N %lld %lld", last_vm, last_move);
-    ok = ok && write_line(fd, line) && fsync(fd) == 0 && close(fd) == 0 &&
+    ok = ok && automation_rewrite(write_line, fd) && write_line(fd, line) && fsync(fd) == 0 && close(fd) == 0 &&
          rename(temporary, path) == 0;
     snprintf(folder, sizeof folder, "%s", path);
     *strrchr(folder, '/') = '\0';
@@ -301,12 +303,20 @@ static void refuse(FILE *f, const char *reason)
     json_text(f, &first, "error", reason);
 }
 
+static void cancel_move(struct move *m)
+{
+    const struct vm *v = find_vm(m->vm);
+    decide("C %lld", m->id);
+    automation_event("cancelled", m->from, v ? v->name : "",
+                     "it did not move to %s", m->to);
+}
+
 /* An open migration of this VM ends now. */
 static void cancel_moves(long long vm)
 {
     for (unsigned i = 0; i < MOST_MOVES; i++)
         if (moves[i].id && moves[i].vm == vm && moves[i].fate == OPEN)
-            decide("C %lld", moves[i].id);
+            cancel_move(&moves[i]);
 }
 
 static void answer_vm(FILE *f, const struct vm *v)
@@ -322,6 +332,11 @@ static void answer_vm(FILE *f, const struct vm *v)
 static void do_register(FILE *f, const struct question *q)
 {
     struct vm *v = find_name(q->name);
+    if (!v && automation_refuses(q->host)) {
+        refuse(f, "this host is marked as sick, so it gets no VMs. If it is "
+                  "healthy again, run: vmm clear HOST");
+        return;
+    }
     if (v) {
         refuse(f, "another VM in this cluster has this name");
         return;
@@ -364,6 +379,11 @@ static void do_begin(FILE *f, const struct question *q, struct vm *v)
         refuse(f, "the VM is on this host already");
         return;
     }
+    if (automation_refuses(q->to)) {
+        refuse(f, "the other host is marked as sick, so it gets no VMs. If it "
+                  "is healthy again, run: vmm clear HOST");
+        return;
+    }
     cancel_moves(v->id);
     decide("M %lld %lld %s %s", last_move + 1, v->id, q->host, q->to);
     bool first = true;
@@ -379,8 +399,11 @@ static void do_transfer(FILE *f, const struct question *q)
         refuse(f, "this migration is not known");
         return;
     }
-    if (m->fate == OPEN && find_vm(m->vm))
+    if (m->fate == OPEN && find_vm(m->vm)) {
         decide("T %lld", m->id);
+        automation_event("moved", m->from, find_vm(m->vm)->name,
+                         "it runs on %s now", m->to);
+    }
     if (m->fate != MOVED) {
         refuse(f, "the migration was cancelled");
         return;
@@ -398,7 +421,7 @@ static void do_cancel(FILE *f, const struct question *q)
         return;
     }
     if (m->fate == OPEN)
-        decide("C %lld", m->id);
+        cancel_move(m);
     bool first = true;
     json_number(f, &first, "ok", 1);
     json_text(f, &first, "fate", m->fate == MOVED ? "moved" : "cancelled");
@@ -453,6 +476,8 @@ static void do_list(FILE *f)
         json_text(f, &first, name, hosts[i].address);
         snprintf(name, sizeof name, "host%u_online", n);
         json_number(f, &first, name, is_online(&hosts[i]));
+        snprintf(name, sizeof name, "host%u_health", n);
+        json_text(f, &first, name, automation_health(hosts[i].name));
     }
     for (unsigned i = 0; i < MOST_VMS; i++) {
         if (!vms[i].id)
@@ -465,6 +490,32 @@ static void do_list(FILE *f)
         snprintf(name, sizeof name, "vm%u_epoch", m);
         json_number(f, &first, name, vms[i].epoch);
     }
+}
+
+/* What a host has measured. The answer tells it who the others are. */
+static void do_report(FILE *f, const struct question *q, const char *line)
+{
+    static char report[MOST_QUESTION];
+    char ip[CLUSTER_ADDRESS], own[CLUSTER_ADDRESS], list[2048] = "";
+    size_t used = 0;
+    unsigned port;
+    const struct host *h = find_host(q->host);
+    if (!h || strcmp(h->address, q->address) != 0 ||
+        !cluster_split(h->address, own, sizeof own, &port) ||
+        !json_get_text(line, "report", report, sizeof report)) {
+        refuse(f, "this is not a report of a host that is online");
+        return;
+    }
+    for (unsigned i = 0; i < MOST_HOSTS; i++)
+        if (hosts[i].name[0] && &hosts[i] != h && is_online(&hosts[i]) &&
+            cluster_split(hosts[i].address, ip, sizeof ip, &port) &&
+            strcmp(ip, own) != 0)
+            used += (size_t)snprintf(list + used, sizeof list - used, "%s ",
+                                     ip);
+    bool first = true;
+    json_number(f, &first, "ok", 1);
+    json_text(f, &first, "peers", list);
+    automation_report(f, &first, q->host, report);
 }
 
 static bool read_question(const char *line, struct question *q)
@@ -507,6 +558,17 @@ static void answer(FILE *f, const char *line)
         do_bye(f, &q);
     } else if (strcmp(op, "list") == 0) {
         do_list(f);
+    } else if (strcmp(op, "report") == 0) {
+        do_report(f, &q, line);
+    } else if (strcmp(op, "events") == 0) {
+        automation_events(f, q.number);
+    } else if (strcmp(op, "mode") == 0 || strcmp(op, "why") == 0 ||
+               strcmp(op, "clear") == 0) {
+        const char *error = *op == 'm' ? automation_mode(f, q.name)
+                            : *op == 'w' ? automation_why(f, q.name)
+                                         : automation_clear(f, q.name);
+        if (error)
+            refuse(f, error);
     } else if (strcmp(op, "register") == 0) {
         if (store_name_is_valid(q.name))
             do_register(f, &q);
@@ -584,9 +646,18 @@ static int serve(int listen_fd)
     started_ms = now_ms();
     for (unsigned i = 0; i < MOST_CLIENTS; i++)
         clients[i].fd = -1;
+    long long next_tick = started_ms + 1000;
     while (!stopping) {
         struct pollfd fds[MOST_CLIENTS + 1];
         bool space = false;
+        if (now_ms() >= next_tick) {
+            next_tick = now_ms() - next_tick > 1000 ? now_ms() + 1000
+                                                    : next_tick + 1000;
+            for (unsigned i = 0; i < MOST_HOSTS; i++)
+                if (hosts[i].name[0])
+                    automation_host(hosts[i].name, is_online(&hosts[i]));
+            automation_tick();
+        }
         for (unsigned i = 0; i < MOST_CLIENTS; i++) {
             struct client *c = &clients[i];
             if (c->fd >= 0 && now_ms() - c->since_ms > 5000) {
@@ -598,7 +669,8 @@ static int serve(int listen_fd)
         }
         fds[MOST_CLIENTS] = (struct pollfd){ .fd = space ? listen_fd : -1,
                                              .events = POLLIN };
-        if (poll(fds, MOST_CLIENTS + 1, 1000) <= 0)
+        long long rest = next_tick - now_ms();
+        if (poll(fds, MOST_CLIENTS + 1, rest > 0 ? (int)rest : 0) <= 0)
             continue;
         for (unsigned i = 0; i < MOST_CLIENTS; i++) {
             struct client *c = &clients[i];
@@ -755,6 +827,8 @@ int command_controller(int argc, char **argv)
         return result;
     snprintf(file, sizeof file, "%.4000s/key", folder);
     if ((result = make_key(file)))
+        return result;
+    if ((result = automation_open(folder, decide)))
         return result;
     snprintf(file, sizeof file, "%.4000s/journal", folder);
     if ((result = open_journal(file)))

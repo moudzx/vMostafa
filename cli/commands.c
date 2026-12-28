@@ -1076,3 +1076,31 @@ int command_delete(int argc, char **argv)
         printf("'%s' is deleted\n", c.name);
     return result;
 }
+
+/* ---- limit --------------------------------------------------------------- */
+
+int command_limit(int argc, char **argv)
+{
+    static struct vm_config c;
+    char command[64], answer[4096], *end;
+    int result;
+    if (argc != 3)
+        return EXIT_USAGE;
+    long percent = strtol(argv[2], &end, 10);
+    if (argv[2][0] < '0' || argv[2][0] > '9' || *end || percent < 1 ||
+        percent > 100)
+        return fail(EXIT_USAGE, "the limit is 1 to 100 percent of a processor");
+    if ((result = store_open()) || (result = store_load(argv[1], &c)))
+        return result;
+    if (store_is_running(c.name)) {
+        snprintf(command, sizeof command,
+                 "{\"command\": \"limit\", \"percent\": %ld}\n", percent);
+        if ((result = client_send(c.name, command, answer, sizeof answer)))
+            return result;
+    }
+    c.cpu = (unsigned)percent;               /* for the next start, too */
+    if ((result = store_save(&c)))
+        return result;
+    printf("'%s' may use %ld%% of a processor\n", c.name, percent);
+    return EXIT_OK;
+}

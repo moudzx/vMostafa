@@ -43,17 +43,26 @@ static bool load_self(void)
     return cluster_load(path, &self);
 }
 
+const struct cluster *cluster_own(void)
+{
+    return load_self() ? &self : NULL;
+}
+
 /* Print why the controller refused. */
-static int refused(int answer)
+int cluster_refused(int answer, const char *text)
 {
     char error[256];
     if (answer < 0)
         return fail(EXIT_FAILED, "the controller at %s does not answer. Is it "
                                  "running? Try: vmm controller start",
                     self.controller);
-    if (!json_get_text(reply, "error", error, sizeof error))
+    if (!json_get_text(text, "error", error, sizeof error))
         strcpy(error, "the controller refused");
     return fail(EXIT_REFUSED, "%s", error);
+}
+static int refused(int answer)
+{
+    return cluster_refused(answer, reply);
 }
 
 /* ---- Every VM is known to the controller --------------------------------- */
@@ -340,11 +349,19 @@ static long long now_ms(void)
 static int serve(int listen_fd, const char *address)
 {
     struct cluster_request hello = { .op = "hello", .address = address };
-    long long next = 0;
+    long long next = 0, measure_ms = 0;
     bool silent = false;
+    int measuring = -1;
     while (!stopping) {
-        while (waitpid(-1, NULL, WNOHANG) > 0)
-            ;
+        int child_id;
+        while ((child_id = waitpid(-1, NULL, WNOHANG)) > 0)
+            if (child_id == measuring) {
+                service_say("the measurements ended. They are started again");
+                measuring = -1;
+                measure_ms = now_ms() + 1000;
+            }
+        if (measuring < 0 && now_ms() >= measure_ms)
+            measuring = measure_start(&self, address);
         if (now_ms() >= next) {
             bool answered =
                 cluster_ask(&self, &hello, reply, sizeof reply) == 1;
@@ -536,22 +553,26 @@ int command_host(int argc, char **argv)
 
 int command_hosts(int argc, char **argv)
 {
-    (void)argv;
     if (argc != 1)
         return EXIT_USAGE;
     int result = store_open();
     if (result)
         return result;
-    if (!load_self())
+    bool known = load_self();
+    if (!known && lab_is_running())
+        return command_in_lab(argc, argv);
+    if (!known)
         return fail(EXIT_FAILED, "this host has no cluster. Run: vmm host "
                                  "start --name NAME");
     struct cluster_request q = { .op = "list" };
     int answer = cluster_ask(&self, &q, reply, sizeof reply);
     if (answer != 1)
         return refused(answer);
-    printf("%-16s %-8s %-22s %s\n", "HOST", "STATE", "ADDRESS", "VMS");
+    printf("%-16s %-8s %-16s %-22s %s\n", "HOST", "STATE", "HEALTH", "ADDRESS",
+           "VMS");
     for (unsigned i = 1; ; i++) {
         char name[64], host[CLUSTER_NAME + 1], address[64] = "";
+        char health[64] = "-";
         long long online = 0;
         snprintf(name, sizeof name, "host%u", i);
         if (!json_get_text(reply, name, host, sizeof host))
@@ -560,8 +581,10 @@ int command_hosts(int argc, char **argv)
         json_get_text(reply, name, address, sizeof address);
         snprintf(name, sizeof name, "host%u_online", i);
         json_get_number(reply, name, &online);
-        printf("%-16s %-8s %-22s", host, online ? "online" : "offline",
-               online ? address : "-");
+        snprintf(name, sizeof name, "host%u_health", i);
+        json_get_text(reply, name, health, sizeof health);
+        printf("%-16s %-8s %-16s %-22s", host, online ? "online" : "offline",
+               online ? health : "-", online ? address : "-");
         unsigned count = 0;
         for (unsigned v = 1; ; v++) {
             char vm[CLUSTER_NAME + 1], owner[CLUSTER_NAME + 1];
@@ -619,6 +642,7 @@ int command_migrate(int argc, char **argv)
     static const struct option options[] = {
         { "to",     required_argument, NULL, 't' },
         { "pause",  required_argument, NULL, 'p' },
+        { "at-most", required_argument, NULL, 'm' },
         { "speed",  required_argument, NULL, 's' },
         { "cancel", no_argument,       NULL, 'c' },
         { NULL, 0, NULL, 0 },
@@ -626,7 +650,7 @@ int command_migrate(int argc, char **argv)
     static struct vm_config c;
     const char *to = NULL;
     char path[PATH_MAX], answer[4096];
-    long long pause = 200, speed = 0, *number;
+    long long pause = 200, most = 0, speed = 0, *number;
     bool cancel = false;
     int option, result;
     while ((option = getopt_long(argc, argv, "", options, NULL)) != -1) {
@@ -636,13 +660,14 @@ int command_migrate(int argc, char **argv)
             to = optarg;
             break;
         case 'p':
+        case 'm':
         case 's':
-            number = option == 'p' ? &pause : &speed;
+            number = option == 'p' ? &pause : option == 'm' ? &most : &speed;
             *number = strtoll(optarg, &end, 10);
             if (*optarg < '0' || *optarg > '9' || *end || *number < 1 ||
                 *number > 1000000)
-                return fail(EXIT_USAGE, "--pause and --speed need a whole "
-                                        "number");
+                return fail(EXIT_USAGE, "--pause, --at-most and --speed need "
+                                        "a whole number");
             break;
         case 'c':
             cancel = true;
@@ -682,6 +707,7 @@ int command_migrate(int argc, char **argv)
     json_text(f, &first, "to", to);
     json_number(f, &first, "vm", c.vm_id);
     json_number(f, &first, "pause_ms", pause);
+    json_number(f, &first, "most_ms", most);
     json_number(f, &first, "speed_mb", speed);
     fputs("}\n", f);
     fclose(f);

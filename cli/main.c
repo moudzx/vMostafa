@@ -33,6 +33,15 @@ static const struct {
     { "migrate", command_migrate, "NAME --to HOST [OPTIONS]",
       "Move a running VM to another host. See below" },
     { "hosts", command_hosts, "", "Show all hosts, and where each VM is" },
+    { "watch", command_watch, "[--all] [--once] [--json]",
+      "Follow what happens: verdicts, moves and problems" },
+    { "why", command_why, "HOST [--raw]", "Explain the verdict about a host" },
+    { "mode", command_mode, "[off|advise|auto]",
+      "What to do about sick hosts: nothing, give advice, or move VMs" },
+    { "clear", command_clear, "HOST",
+      "A host that was marked as sick is healthy again" },
+    { "limit", command_limit, "NAME PERCENT",
+      "Change how much of a processor a running VM may use" },
     { "host", command_host, "start|stop|status|run [OPTIONS]",
       "Let this host send and receive VMs. See below" },
     { "controller", command_controller, "start|stop|status|run [--listen IP:PORT]",
@@ -70,6 +79,7 @@ static void print_help(FILE *f)
         "\n"
         "Options of migrate:\n"
         "  --pause MS         longest pause that is fine (default 200)\n"
+        "  --at-most MS       accept this if it cannot get shorter\n"
         "  --speed MB         most megabytes per second (default: no limit)\n"
         "  --cancel           stop a migration that is going on\n"
         "\n"

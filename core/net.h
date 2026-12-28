@@ -24,6 +24,6 @@ bool net_is_plugged(const struct net *net);  /* false: created without one */
 bool net_has_cable(const struct net *net);   /* right now */
 void net_wait_for_link(struct net *net);     /* until packets can pass */
 void net_announce(struct net *net);
-void net_count(struct net *net, struct net_counters *counters);
+void net_count(struct net *net, struct net_counters *result);
 
 #endif

@@ -145,8 +145,17 @@ bool vcpu_has_stopped(void)
     return result;
 }
 
+static void count_state(uint32_t bit, bool on)
+{
+    if (on)
+        __atomic_fetch_or(&counters->busy, bit, __ATOMIC_RELAXED);
+    else
+        __atomic_fetch_and(&counters->busy, ~bit, __ATOMIC_RELAXED);
+}
+
 static void set_paused(bool value)
 {
+    count_state(COUNTERS_PAUSED, value);
     pthread_mutex_lock(&pause_lock);
     paused = value;
     pthread_cond_broadcast(&pause_changed);
@@ -192,8 +201,8 @@ static struct {
 } limit;
 static clockid_t cpu_clock;              /* CPU time of the vCPU thread      */
 
-static int64_t  own_share;               /* what the user asked for          */
-static unsigned slowed_by;               /* percent, atomic                  */
+static int64_t  own_share;               /* what the user asked for, atomic  */
+static int64_t  slowed_to;               /* a share, atomic. 0: not slowed   */
 
 static int64_t read_clock(clockid_t clock)
 {
@@ -216,8 +225,11 @@ static int limit_create(unsigned percent)
     event._sigev_un._tid = (pid_t)syscall(SYS_gettid);
     if (timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &limit.timer) < 0)
         return error_errno("timer_create");
-    if (percent > 0 && percent < 100)
+    if (percent > 0 && percent < 100) {
         own_share = PERIOD_NS * percent / 100;
+        counters->cpu_percent = percent;
+    }
+    counters->cpu_thread = (int32_t)event._sigev_un._tid;
     limit.share = limit.left = own_share;
     return 0;
 }
@@ -240,10 +252,10 @@ static void limit_update(void)
 /* Called after each signal: wait if the share is used up. */
 static void limit_apply(void)
 {
-    unsigned slower = __atomic_load_n(&slowed_by, __ATOMIC_SEQ_CST);
-    int64_t share = own_share;
-    if (slower > 0)
-        share = (own_share ? own_share : PERIOD_NS) * (100 - slower) / 100;
+    int64_t slower = __atomic_load_n(&slowed_to, __ATOMIC_SEQ_CST);
+    int64_t own = __atomic_load_n(&own_share, __ATOMIC_SEQ_CST), share = own;
+    if (slower > 0 && (own == 0 || slower < own))
+        share = slower;
     if (limit.share == 0 && share > 0) {     /* it starts now */
         limit.left = share;
         limit.used = read_clock(CLOCK_THREAD_CPUTIME_ID);
@@ -260,8 +272,11 @@ static void limit_apply(void)
     while (limit.left <= 0 && !stop_requested && !timed_out &&
            !vcpu_is_paused()) {
         int64_t rest = limit.period_end - read_clock(CLOCK_MONOTONIC);
-        if (rest > 0)
+        if (rest > 0) {
             wait_for_signal((int)(rest / 1000000) + 1);
+            count_add(&counters->held_ns, (uint64_t)
+                      (read_clock(CLOCK_MONOTONIC) - limit.period_end + rest));
+        }
         limit_update();
     }
     int64_t left = limit.left > 0 ? limit.left : 1;
@@ -271,11 +286,28 @@ static void limit_apply(void)
 }
 
 /* When memory changes faster than it can be sent to another host, the guest
- * has to become slower for a moment. */
-void vcpu_slow_down(unsigned percent)
+ * has to become slower for a moment. Slower than it is, not than the CPU: a
+ * guest can change 100 MB per second with 3% of a CPU. */
+void vcpu_slow_down(unsigned percent, unsigned used)
 {
-    __atomic_store_n(&slowed_by, percent, __ATOMIC_SEQ_CST);
+    int64_t share = 0;
+    used = used < 10 ? 10 : used > 1000 ? 1000 : used;
+    if (percent > 0)
+        share = PERIOD_NS * used / 1000 * (100 - percent) / 100;
+    __atomic_store_n(&slowed_to, share, __ATOMIC_SEQ_CST);
     pthread_kill(active_thread, SIGUSR1);
+}
+
+/* The user's own limit can change while the VM runs. */
+int vcpu_set_limit(unsigned percent)
+{
+    if (percent < 1 || percent > 100)
+        return -1;
+    __atomic_store_n(&own_share, percent == 100 ? 0 : PERIOD_NS * percent / 100,
+                     __ATOMIC_SEQ_CST);
+    counters->cpu_percent = percent == 100 ? 0 : percent;
+    pthread_kill(active_thread, SIGUSR1);
+    return 0;
 }
 
 /* ---- Preparing ----------------------------------------------------------- */
@@ -542,6 +574,7 @@ static enum action handle_exit(struct vm *vm)
 
 int vcpu_run(struct vm *vm, unsigned timeout_seconds)
 {
+    vm->tsc_khz = ioctl(vm->vcpu_fd, KVM_GET_TSC_KHZ, 0);
     enum action action = KEEP_RUNNING;
 
     alarm(timeout_seconds);              /* 0 means no timeout */
@@ -557,6 +590,7 @@ int vcpu_run(struct vm *vm, unsigned timeout_seconds)
     while (action == KEEP_RUNNING) {
         if (ioctl(vm->vcpu_fd, KVM_RUN, 0) == 0) {
             vm->exits++;
+            count_set(&counters->exits, vm->exits);
             action = handle_exit(vm);
             continue;
         }

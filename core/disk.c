@@ -34,6 +34,7 @@
 /* One request, from the moment it is taken until it is answered. */
 struct request {
     bool     busy;
+    int64_t  started;                    /* when the guest asked */
     uint32_t type;
     uint64_t offset;                     /* in the image, in bytes */
     uint32_t bytes;                      /* of data, read or written */
@@ -61,7 +62,35 @@ struct disk {
     unsigned        running;
     uint64_t        read_bytes, written_bytes;     /* by the guest   */
     struct request  requests[VIRTIO_QUEUE_SIZE];   /* by chain.head  */
+    struct disk_counters *count;         /* for whoever measures us  */
 };
+
+static int64_t now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+/* How long did this one take, from the guest's point of view? */
+static void count_request(struct disk *d, const struct request *r)
+{
+    struct disk_counters *c = d->count;
+    int64_t now = now_ns();
+    uint64_t took = now > r->started ? (uint64_t)(now - r->started) : 0;
+    if (r->type == VIRTIO_BLK_T_FLUSH) {
+        count_add(&c->flush_ns, took);
+        count_add(&c->flushes, 1);
+    } else if (r->bytes > 0) {
+        uint64_t us = took / 1000;
+        unsigned i = us <= 1 ? 0 : 64 - (unsigned)__builtin_clzll(us - 1);
+        count_add(&c->times[i < COUNTERS_TIMES ? i : COUNTERS_TIMES - 1], 1);
+        count_add(&c->bytes, r->bytes);
+        count_add(&c->time_ns, took);
+        count_add(&c->requests, 1);
+    }
+    count_set(&c->since_ns, (uint64_t)now);
+}
 
 /* ---- Finishing requests -------------------------------------------------- */
 
@@ -79,6 +108,7 @@ static void finish(struct disk *d, struct request *r, uint8_t status)
     /* Also after an error: a part may have arrived. */
     for (unsigned i = 0; r->type != VIRTIO_BLK_T_OUT && i < r->pieces; i++)
         vm_wrote(d->dev.vm, r->data[i].iov_base, r->data[i].iov_len);
+    count_request(d, r);
     r->busy = false;
     virtio_give(&d->dev, &d->dev.queues[0], r->chain.head, written);
 }
@@ -276,6 +306,7 @@ static void start_new_requests(struct disk *d)
         memcpy(r->chain.iov, chain.iov,
                (chain.readable + chain.writable) * sizeof chain.iov[0]);
         r->busy = true;
+        r->started = now_ns();
         start_request(d, r);
     }
     if (d->ring.fd >= 0 && uring_submit(&d->ring) < 0) {
@@ -291,13 +322,6 @@ static void drain(int fd)
         ;
 }
 
-static int64_t now_ns(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
-
 /* Do everything that can be done now. Returns false if there was nothing. */
 static bool work(struct disk *d, bool stopping)
 {
@@ -308,6 +332,9 @@ static bool work(struct disk *d, bool stopping)
     collect_results(d);
     if (!stopping)
         start_new_requests(d);
+    if (running_before == 0 && d->running > 0)
+        count_set(&d->count->since_ns, (uint64_t)now_ns());
+    count_set(&d->count->running, d->running);
     if (q->next_used != used_before && q->ready)
         virtio_interrupt(&d->dev, q);
     if (d->running == 0)
@@ -477,6 +504,7 @@ struct disk *disk_create(struct vm *vm, const char *path, bool read_only,
         error_errno("calloc");
         return NULL;
     }
+    d->count = &counters->disks[vm->disk_count % COUNTERS_DISKS];
     /* Use all of it now. Otherwise, the memory of this process would grow for
      * a long time, each time a request reaches a new place in the table. */
     for (size_t i = 0; i < sizeof *d; i += 4096)

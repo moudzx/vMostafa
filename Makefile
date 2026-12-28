@@ -2,7 +2,7 @@ CC      ?= gcc
 OBJCOPY ?= objcopy
 CFLAGS  ?= -O2 -g
 
-HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore -Icli
+HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore -Icli -Idetect
 GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
                -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
                -mgeneral-regs-only -fcf-protection=none \
@@ -12,8 +12,8 @@ GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
                -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
 CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c common/cluster.c
-CLI_SRC    := $(wildcard cli/*.c lab/*.c) common/json.c common/saved.c common/cluster.c
-HEADERS    := $(wildcard core/*.h cli/*.h common/*.h lab/*.h) include/vmm_abi.h
+CLI_SRC    := $(wildcard cli/*.c lab/*.c detect/*.c) common/json.c common/saved.c common/cluster.c
+HEADERS    := $(wildcard core/*.h cli/*.h common/*.h lab/*.h detect/*.h) include/vmm_abi.h
 TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/interrupts.c testos/memory.c testos/virtio.c \
                 testos/disk.c testos/net.c testos/disktest.c \
@@ -27,7 +27,7 @@ vmm-run: $(CORE_SRC) $(HEADERS)
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS)
 
 vmm: $(CLI_SRC) $(HEADERS)
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -o $@ $(CLI_SRC) $(LDFLAGS) -lm
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CLI_SRC) $(LDFLAGS) -lm
 
 build:
 	mkdir -p build
@@ -69,7 +69,7 @@ guest:
 	bash guest/build.sh
 
 test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
-      build/faults/vmm-run build/faults/vmm
+      build/faults/vmm-run build/faults/vmm build/ruletest
 	bash tests/m1.sh
 	bash tests/m2.sh
 	bash tests/m3.sh
@@ -77,6 +77,7 @@ test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
 	bash tests/m5.sh
 	bash tests/m6.sh
 	bash tests/m7.sh
+	bash tests/m9-rules.sh
 
 # A small program that runs in the VM and on the host, to test the network.
 build/netcheck: tests/netcheck.c | build
@@ -90,9 +91,18 @@ build/damage: tests/damage.c common/saved.c common/saved.h | build
 build/labprobe: tests/labprobe.c | build
 	$(CC) $(HOST_FLAGS) -O2 -pthread -o $@ $<
 
-# The fault lab. It needs root rights, so it is not part of "make test".
+# The rules and the policy for sick hosts, with invented hosts. It is built with
+# checks for memory errors, because it also reads damaged reports.
+build/ruletest: tests/ruletest.c $(wildcard detect/*.c) detect/detect.h | build
+	$(CC) $(HOST_FLAGS) -O2 -g -fsanitize=address,undefined \
+	      -fno-sanitize-recover=all -o $@ tests/ruletest.c \
+	      $(wildcard detect/*.c) -lm
+
+# The fault lab, and sick hosts in it. This needs root rights, so it is not part
+# of "make test".
 test-lab: all build/netcheck build/labprobe
 	bash tests/m8.sh
+	bash tests/m9.sh
 
 # Measures disk and network, in our VMs and in those of QEMU.
 build/bench: tests/bench.c | build
@@ -121,7 +131,7 @@ build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
 
 build/vmm-checked: $(CLI_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
-	      -fno-sanitize-recover=all -o $@ $(CLI_SRC) -lm
+	      -fno-sanitize-recover=all -pthread -o $@ $(CLI_SRC) -lm
 
 # A hypervisor that can be broken at exact points. Only for the tests.
 build/faults/vmm-run: $(CORE_SRC) $(HEADERS) | build

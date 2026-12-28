@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "cli.h"
 #include "control.h"
+#include "counters.h"
 #include "json.h"
 
 #include <dirent.h>
@@ -241,7 +242,7 @@ int store_remove(const char *name)
     static const char *const files[] = {
         CONFIG, CONFIG ".new", CONTROL_SOCKET, CONTROL_LOCK, CONTROL_CONSOLE,
         CONTROL_CONSOLE ".1", CONTROL_RESULT, "messages.log",
-        STORE_ARRIVING,
+        COUNTERS_FILE, COUNTERS_FILE ".new", STORE_ARRIVING,
     };
     char path[PATH_MAX];
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {

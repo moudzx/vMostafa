@@ -161,7 +161,8 @@ static int copy_while_running(struct leaving *l,
 {
     int64_t begin = stream_now();
     uint64_t before = UINT64_MAX;
-    unsigned not_smaller = 0, slower = 0;
+    unsigned not_smaller = 0, slower = 0, used = 0;
+    uint64_t cpu_time = vcpu_time_ns();
 
     if (vm_log_changes(l->vm, true) < 0) {
         snprintf(l->stream.error, sizeof l->stream.error, "%s", error_last());
@@ -202,21 +203,28 @@ static int copy_while_running(struct leaving *l,
         if (pause <= (double)request->pause_ms || vcpu_is_paused())
             return 0;
 
-        if (round + 1 >= MOST_ROUNDS ||
-            stream_now() - begin > MOST_SECONDS * 1000000000ll) {
+        bool give_up = round + 1 >= MOST_ROUNDS ||
+                       stream_now() - begin > MOST_SECONDS * 1000000000ll;
+        /* Not at least a tenth less than before? */
+        not_smaller = left > before / 10 * 9 ? not_smaller + 1 : 0;
+        before = left;
+        if ((give_up || not_smaller >= 3) &&
+            pause <= (double)request->most_ms)
+            return 0;
+        if (give_up) {
             snprintf(l->stream.error, sizeof l->stream.error,
                      "the VM changes its memory faster than it can be sent. "
                      "The pause would be %.0f ms. To accept that, use "
                      "--pause", pause);
             return -1;
         }
-        /* Not at least a tenth less than before? */
-        not_smaller = left > before / 10 * 9 ? not_smaller + 1 : 0;
-        before = left;
-        if (not_smaller >= 3 && slower < 80) {
-            slower = slower == 0 ? 20 : slower + 10;
+        if (not_smaller >= 3 && slower < 90) {
+            if (slower == 0)                 /* until now, on average */
+                used = (unsigned)((vcpu_time_ns() - cpu_time) * 1000 /
+                                  (uint64_t)(stream_now() - begin + 1));
+            slower = slower >= 80 ? 90 : slower + 20;
             set(&migrate_progress.slowed_by, slower);
-            vcpu_slow_down(slower);
+            vcpu_slow_down(slower, used);
         }
     }
 }
@@ -448,6 +456,7 @@ static const char *move(struct leaving *l, const struct cluster *cluster,
     if (cluster_ask(cluster, &ping, reply, sizeof reply) != 1)
         return "the controller does not answer";
 
+    stream_be_patient(&l->stream, STREAM_SILENCE_SHORT);
     bool was_paused = vcpu_is_paused();
     int64_t start = stream_now(), paused_at = time_of_day();
     vcpu_pause();
@@ -530,7 +539,7 @@ const char *migrate_out(struct vm *vm, const struct migrate_request *request,
                                           .migration = migration };
         cluster_ask(&cluster, &cancel, reply, sizeof reply);
         vm_log_changes(vm, false);
-        vcpu_slow_down(0);
+        vcpu_slow_down(0, 0);
         set(&migrate_progress.slowed_by, 0);
     }
     if (l.stream.data)

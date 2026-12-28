@@ -1,12 +1,29 @@
 # Changes
 
-## Not released yet
+## v0.4: sick hosts (28 December 2026)
+
+`vmm` now notices when a host is sick but not dead, says why, and can move its
+VMs away by itself.
 
 **New**
 
+- Sick hosts are recognised within seconds: slow or stalling disks, a slow or
+  lossy network, too few processors, too little memory. `vmm mode` decides
+  what happens then: nothing, advice (the default), or automatic moves.
+- `vmm watch` follows all events, and `vmm why` explains a verdict.
+- `vmm limit` changes the CPU limit of a running VM.
+- `vmm migrate --at-most` accepts a longer pause, but only if the VM is too busy
+  for a short one.
 - `vmm lab` creates three simulated hosts on one computer, and `vmm fault`
   makes them sick in six different ways. `vmm --host lab1 ...` runs any command
   on one of them.
+
+**Fixed**
+
+- A VM that only calculates could not be moved. It hung at round 0.
+- A VM that changes its memory faster than the network, but hardly uses its
+  processor, could not be moved. Slowing it down had no effect.
+- While a VM is moving, a slow host has 30 seconds instead of 10 to answer.
 
 ## v0.3.1: a VM could freeze (27 December 2026)
 

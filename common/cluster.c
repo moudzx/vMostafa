@@ -181,6 +181,8 @@ int cluster_ask(const struct cluster *c, const struct cluster_request *q,
     json_text(f, &first, "name", q->name ? q->name : "");
     json_text(f, &first, "to", q->to ? q->to : "");
     json_text(f, &first, "address", q->address ? q->address : "");
+    if (q->report)
+        json_text(f, &first, "report", q->report);
     fputs("}\n", f);
     if (fclose(f) != 0) {
         free(text);

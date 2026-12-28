@@ -12,6 +12,8 @@ struct migrate_request {
     char      to[CLUSTER_NAME + 1];
     long long vm;                        /* its number at the controller */
     long long pause_ms;                  /* go when the pause will be shorter */
+    long long most_ms;                   /* or, if it does not get shorter, when
+                                          * it is not longer than this */
     long long speed_mb;                  /* per second, 0: no limit */
 };
 

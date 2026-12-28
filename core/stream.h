@@ -73,6 +73,12 @@ struct stream {
 };
 
 int  stream_open(struct stream *s, int fd);
+/* After how many silent seconds is the other side gone? While the VM runs, we
+ * can wait: a sick host is slow, and it is the one that VMs want to leave.
+ * While the VM stands still, every second counts. */
+#define STREAM_SILENCE_LONG  30
+#define STREAM_SILENCE_SHORT 10
+void stream_be_patient(struct stream *s, int seconds);
 void stream_close(struct stream *s);
 int  stream_send(struct stream *s, enum stream_type type, const void *data,
                  size_t size);

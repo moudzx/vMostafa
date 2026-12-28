@@ -32,16 +32,40 @@ for _ in $(seq "$moves"); do
 done
 sleep 0.3
 # The console moves with the VM, so its new host has everything.
-log_of "$at" count | sed -n 's/^count //p' >"$work/got"
-total=$(wc -l <"$work/got")
+log_of "$at" count >"$work/log"
+# The last line may not be complete yet.
+total=$(grep -c "^count " "$work/log")
+total=$((total - 1))
+sed -n 's/^count //p' "$work/log" | head -n "$total" >"$work/got"
+for _ in $(seq 50); do                       # the old host cleans up
+    [ -z "$(state_on "$(other "$at")" count)" ] && break
+    sleep 0.1
+done
+old=$(state_on "$(other "$at")" count)
+seq "$total" | diff - "$work/got" >"$work/difference"
 if [ "$ok" -eq 1 ] && [ "$total" -gt "$moves" ] &&
-    seq "$total" | cmp -s - "$work/got" &&
-    [ -z "$(state_on "$(other "$at")" count)" ]; then
+    [ ! -s "$work/difference" ] && [ -z "$old" ]; then
     pass "a counter moved $moves times: 1 to $total, nothing missing or repeated"
 else
-    fail "a counter does not continue where it was"
+    head -n 5 "$work/difference"
+    fail "a counter does not continue where it was (old copy: ${old:-none})"
 fi
 on "$at" stop count --force
+
+# A guest that only calculates never gives its CPU back by itself.
+ok=1
+at=A
+on A run --name burn --no-net --kernel $testos --mem 32M --cmd "cpu_burn 100000"
+[ "$code" -eq 0 ] || ok=0
+for _ in 1 2 3; do
+    [ "$ok" -eq 1 ] && { move burn || ok=0; }
+done
+if [ "$ok" -eq 1 ]; then
+    pass "a VM that only calculates can move, too"
+else
+    fail "moving a VM that only calculates"
+fi
+on "$at" stop burn --force
 
 reports() { log_of "$at" memory | grep -c "^memcheck: .* checked"; }
 ok=1
@@ -172,6 +196,26 @@ else
     fail "memory that changes too fast ($before MB/s before, $after after)"
 fi
 on B stop fast --force
+
+# This one needs only a small part of the processor to change its memory faster
+# than the network is. So it is slow only if it is slower than itself.
+ok=1
+on A run --name steady --no-net --kernel $testos --mem 64M --cmd "memcheck 20 10 0"
+[ "$code" -eq 0 ] && wait_log A steady "memcheck: 3 s" || ok=0
+start=$SECONDS
+on A migrate steady --to B --speed 7
+[ "$code" -eq 0 ] || ok=0
+took=$((SECONDS - start))
+sleep 2
+log_of B steady | grep -q WRONG && ok=0
+[ "$(state_on B steady)" = running ] || ok=0
+if [ "$ok" -eq 1 ]; then
+    pass "a VM that is not busy, but changes memory faster than the network, moved in $took s"
+else
+    fail "a VM that is not busy, but changes memory faster than the network ($took s)"
+fi
+on B stop steady --force
+on A stop steady --force
 
 # --- Commands --------------------------------------------------------------
 

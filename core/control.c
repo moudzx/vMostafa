@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -58,6 +59,33 @@ static struct {
     .folder_fd = -1, .lock_fd = -1, .listen_fd = -1, .end_fd = -1,
     .log_fd = -1, .console_fd = -1, .lock = PTHREAD_MUTEX_INITIALIZER,
 };
+
+static struct vm_counters no_folder;     /* then nobody looks at them */
+struct vm_counters *counters = &no_folder;
+
+/* A new file each time, so that nobody mistakes old numbers for new ones. */
+static int open_counters(void)
+{
+    static const char temporary[] = COUNTERS_FILE ".new";
+    int fd = openat(control.folder_fd, temporary,
+                    O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    void *page = MAP_FAILED;
+    if (fd >= 0 && ftruncate(fd, sizeof *counters) == 0)
+        page = mmap(NULL, sizeof *counters, PROT_READ | PROT_WRITE, MAP_SHARED,
+                    fd, 0);
+    if (fd >= 0)
+        close(fd);
+    if (page == MAP_FAILED)
+        return error_errno("cannot create the counters");
+    counters = page;
+    counters->size = sizeof *counters;
+    counters->pid = getpid();
+    counters->magic = COUNTERS_MAGIC;
+    if (renameat(control.folder_fd, temporary, control.folder_fd,
+                 COUNTERS_FILE) < 0)
+        return error_errno("cannot create the counters");
+    return 0;
+}
 
 static int64_t now_ns(void)
 {
@@ -274,6 +302,16 @@ static bool is_saving(void)
     return __atomic_load_n(&control.saving, __ATOMIC_SEQ_CST);
 }
 
+static void set_saving(bool saving)
+{
+    if (saving)
+        __atomic_fetch_or(&counters->busy, COUNTERS_MOVING, __ATOMIC_RELAXED);
+    else
+        __atomic_fetch_and(&counters->busy, ~COUNTERS_MOVING,
+                           __ATOMIC_RELAXED);
+    __atomic_store_n(&control.saving, saving, __ATOMIC_SEQ_CST);
+}
+
 /* What the vmm command knows about this VM. It goes into the file too. */
 static char *read_config(void)
 {
@@ -315,7 +353,7 @@ static void *save_vm(void *unused)
         vcpu_resume();
     if (error)
         error_msg("cannot save the VM: %s", error);
-    __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+    set_saving(false);
 
     if (error)
         dprintf(fd, "{\"ok\": false, \"error\": \"%s\"}\n", error);
@@ -352,7 +390,7 @@ static void *move_vm(void *unused)
         control.moved = true;
     __atomic_store_n(&control.migrating, false, __ATOMIC_SEQ_CST);
     if (error)
-        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+        set_saving(false);
     if (error)
         dprintf(fd, "{\"ok\": false, \"error\": \"%s\"}\n", error);
     else
@@ -474,11 +512,11 @@ static bool start_thread(int fd, void *(*function)(void *))
     if (control.save_thread_running)         /* an older one, long done */
         pthread_join(control.save_thread, NULL);
     control.save.client_fd = fd;
-    __atomic_store_n(&control.saving, true, __ATOMIC_SEQ_CST);
+    set_saving(true);
     control.save_thread_running =
         pthread_create(&control.save_thread, NULL, function, NULL) == 0;
     if (!control.save_thread_running) {
-        __atomic_store_n(&control.saving, false, __ATOMIC_SEQ_CST);
+        set_saving(false);
         reply(fd, "cannot start a thread", NULL, NULL);
     }
     return control.save_thread_running;
@@ -496,6 +534,8 @@ static bool start_moving(int fd, const char *line)
         reply(fd, "this is not a command", NULL, NULL);
         return false;
     }
+    if (!json_get_number(line, "most_ms", &m->most_ms))
+        m->most_ms = 0;
     __atomic_store_n(&control.migrating, true, __ATOMIC_SEQ_CST);
     bool started = start_thread(fd, move_vm);
     if (!started)
@@ -565,6 +605,11 @@ static bool handle_client(int fd)
         return start_saving(fd, line);
     } else if (strcmp(command, "migrate") == 0) {
         return start_moving(fd, line);
+    } else if (strcmp(command, "limit") == 0) {
+        long long percent = 0;
+        bool ok = json_get_number(line, "percent", &percent) && percent >= 1 &&
+                  percent <= 100 && vcpu_set_limit((unsigned)percent) == 0;
+        reply(fd, ok ? NULL : "the limit must be 1 to 100", NULL, NULL);
     } else if (strcmp(command, "pause") == 0) {
         vcpu_pause();
         reply(fd, NULL, NULL, NULL);
@@ -654,7 +699,7 @@ int control_open(const char *folder, bool keep)
     control.end_fd = eventfd(0, EFD_CLOEXEC);
     if (control.end_fd < 0)
         return error_errno("eventfd");
-    if (open_log(keep) < 0)
+    if (open_log(keep) < 0 || open_counters() < 0)
         return -1;
     control.active = true;
     return 0;

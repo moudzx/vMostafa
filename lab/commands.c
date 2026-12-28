@@ -420,6 +420,21 @@ int command_lab(int argc, char **argv)
     return EXIT_USAGE;
 }
 
+bool lab_is_running(void)
+{
+    return access(LAB_SOCKET, R_OK | W_OK) == 0;
+}
+
+int command_in_lab(int argc, char **argv)
+{
+    char *words[16] = { "vmm" };
+    if (argc > 14)
+        return EXIT_USAGE;
+    for (int i = 0; i < argc; i++)
+        words[i + 1] = argv[i];
+    return lab_run("lab1", argc + 1, words);
+}
+
 /* ---- vmm fault ----------------------------------------------------------- */
 
 static int print_faults(void)

@@ -54,6 +54,18 @@ struct net {
     struct net_counters count;
 };
 
+/* For whoever measures this VM. All this happens with the lock held. */
+static void publish(const struct net *n)
+{
+    count_set(&counters->sent, n->count.sent);
+    count_set(&counters->sent_bytes, n->count.sent_bytes);
+    count_set(&counters->received, n->count.received);
+    count_set(&counters->received_bytes, n->count.received_bytes);
+    count_set(&counters->dropped, n->count.dropped);
+    count_set(&counters->full,
+              n->waiting && n->dev.queues[QUEUE_RECEIVE].ready);
+}
+
 /* ---- From the guest to the host ------------------------------------------ */
 
 static void send_packet(struct net *n, struct virtio_chain *c)
@@ -108,6 +120,8 @@ static bool send_all(struct net *n)
         virtio_give(&n->dev, q, chain.head, 0);
         done++;
     }
+    if (done > 0)
+        publish(n);
     if (done > 0 && q->ready)
         virtio_interrupt(&n->dev, q);
     if (done == BATCH) {
@@ -225,6 +239,7 @@ static bool receive_all(struct net *n)
     }
     if (!n->waiting)
         virtio_ignore(&n->dev, q);
+    publish(n);
     if (gave && q->ready)
         virtio_interrupt(&n->dev, q);
     return more;
@@ -579,9 +594,9 @@ struct virtio_device *net_device(struct net *n)
     return &n->dev;
 }
 
-void net_count(struct net *n, struct net_counters *counters)
+void net_count(struct net *n, struct net_counters *result)
 {
     pthread_mutex_lock(&n->dev.lock);
-    *counters = n->count;
+    *result = n->count;
     pthread_mutex_unlock(&n->dev.lock);
 }

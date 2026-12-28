@@ -6,6 +6,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+
+struct cluster;
 
 /* Exit codes. Scripts depend on them, so they never change. */
 #define EXIT_OK        0
@@ -97,6 +100,7 @@ int  command_console(int argc, char **argv);
 int  command_snapshot(int argc, char **argv);
 int  command_restore(int argc, char **argv);
 int  command_log(int argc, char **argv);
+int  command_limit(int argc, char **argv);
 
 int  start_vm(const struct vm_config *config, const struct restore *restore);
 
@@ -121,9 +125,46 @@ int  controller_folder(char path[PATH_MAX]);
 int  service_listen(const char *address, char *actual, size_t size);
 /* Every VM of a host in a cluster is known to the controller. All of these
  * do nothing and return 0 if this host has no cluster. */
+/* The cluster of this host, or NULL. */
+const struct cluster *cluster_own(void);
+int  cluster_refused(int answer, const char *reply);
 int  cluster_register(struct vm_config *config, unsigned number);
 int  cluster_claim(const struct vm_config *config);
 int  cluster_forget(const struct vm_config *config);
+
+/* measure.c: what this host and its VMs do, ten times per second. Runs in a
+ * process of its own. Returns its number, or -1. */
+int  measure_start(const struct cluster *self, const char *address);
+
+/* automation.c: verdicts and moves, inside the controller */
+/* "decide" writes a line into the journal, and then applies it. */
+int  automation_open(const char *folder,
+                     void (*decide)(const char *format, ...));
+/* A line of the controller's journal, or false if it is not one of ours. */
+bool automation_apply(const char *line);
+/* Write what is still true into a new journal. */
+bool automation_rewrite(bool (*write)(int fd, const char *line), int fd);
+void automation_tick(void);
+void automation_host(const char *host, bool online);
+/* Adds an order to the answer, if there is one. */
+void automation_report(FILE *f, bool *first, const char *host,
+                       const char *report);
+bool automation_refuses(const char *host);   /* it gets no VMs */
+const char *automation_health(const char *host);
+void automation_event(const char *type, const char *host, const char *vm,
+                      const char *format, ...)
+    __attribute__((format(printf, 4, 5)));
+/* These answer a person. They return why it is not possible, or NULL. */
+const char *automation_mode(FILE *f, const char *mode);
+const char *automation_clear(FILE *f, const char *host);
+const char *automation_why(FILE *f, const char *host);
+void automation_events(FILE *f, long long after);
+
+/* events.c: commands for people */
+int  command_mode(int argc, char **argv);
+int  command_watch(int argc, char **argv);
+int  command_why(int argc, char **argv);
+int  command_clear(int argc, char **argv);
 
 /* network.c */
 int  command_network(int argc, char **argv);
@@ -138,5 +179,8 @@ int  command_lab(int argc, char **argv);
 int  command_fault(int argc, char **argv);
 /* Run a program inside a host of the lab. "vmm" is this program. */
 int  lab_run(const char *host, int argc, char **argv);
+bool lab_is_running(void);
+/* Without a cluster of our own, commands about hosts mean those of the lab. */
+int  command_in_lab(int argc, char **argv);
 
 #endif

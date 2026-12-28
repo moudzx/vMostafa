@@ -15,7 +15,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define SILENCE_SECONDS 10                   /* then the other side is gone */
 
 int64_t stream_now(void)
 {
@@ -24,15 +23,26 @@ int64_t stream_now(void)
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
+void stream_be_patient(struct stream *s, int seconds)
+{
+    struct timeval limit = { .tv_sec = seconds };
+    setsockopt(s->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(s->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+}
+
 int stream_open(struct stream *s, int fd)
 {
     memset(s, 0, sizeof *s);
     s->fd = fd;
-    struct timeval limit = { .tv_sec = SILENCE_SECONDS };
     int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    stream_be_patient(s, STREAM_SILENCE_LONG);
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    /* On a bad network, Linux waits 200 ms before it sends a lost packet again,
+     * although an answer takes much less than 1 ms. Newer versions of Linux
+     * allow less. Others refuse this, and it is just slower. */
+    int shortest_us = 5000;
+    setsockopt(fd, IPPROTO_TCP, 45 /* TCP_RTO_MIN_US */, &shortest_us,
+               sizeof shortest_us);
     s->data = malloc(STREAM_MOST);
     if (!s->data) {
         snprintf(s->error, sizeof s->error, "not enough memory");
