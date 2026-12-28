@@ -22,6 +22,7 @@
 #include "disk.h"
 #include "fault.h"
 #include "json.h"
+#include "secure.h"
 #include "net.h"
 #include "virtio.h"
 
@@ -374,6 +375,19 @@ static const char *say_hello(struct leaving *l, const struct cluster *cluster,
     int fd = cluster_connect(address, 5000);
     if (fd < 0)
         return "the other host does not answer";
+    stream_tune(fd);
+    struct secure *secure = secure_new(fd, cluster->key, false);
+    int plain = secure && secure_handshake(secure) == 1
+                    ? secure_socket(secure, false) : -1;
+    if (plain < 0) {
+        secure_free(secure);
+        close(fd);
+        return "the other host has another key, or another version of vmm";
+    }
+    fd = plain;
+    struct timeval limit = { .tv_sec = 5 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     FILE *f = open_memstream(&text, &size);
     if (!f) {
         close(fd);

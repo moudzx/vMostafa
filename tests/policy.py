@@ -21,6 +21,8 @@ VMM = os.path.abspath(os.environ.get("VMM", "./vmm"))
 work = tempfile.mkdtemp(prefix="m9.", dir="build")
 work = os.path.abspath(work)
 port = 21000 + os.getpid() % 9000
+relay_port = port + 18002                   # it speaks TLS for us
+relay = None
 env = dict(os.environ, VMM_CONTROLLER_HOME=work + "/controller",
            VMM_HOME=work + "/home")
 controller = None
@@ -50,6 +52,19 @@ def start_controller():
     raise SystemExit("FAIL  the controller does not start")
 
 
+def start_relay():
+    global relay
+    relay = subprocess.Popen(["./build/securetest", "relay", str(relay_port),
+                              f"127.0.0.1:{port}", work + "/controller/key"])
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", relay_port), 1).close()
+            return
+        except OSError:
+            time.sleep(0.05)
+    raise SystemExit("FAIL  build/securetest does not start")
+
+
 def vmm(*words):
     r = subprocess.run([VMM, *words], env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, text=True, timeout=20)
@@ -60,7 +75,7 @@ def ask(op, host="x", **fields):
     q = dict(key=key, op=op, host=host, vm=0, migration=0, number=0, avoid=0,
              name="", to="", address="")
     q.update(fields)
-    with socket.create_connection(("127.0.0.1", port), 3) as s:
+    with socket.create_connection(("127.0.0.1", relay_port), 3) as s:
         s.sendall((json.dumps(q) + "\n").encode())
         data = b""
         while not data.endswith(b"\n"):
@@ -89,7 +104,7 @@ class Host:
                          f"{v.get('run', 100)} {v.get('wait', 0)} 0 100 "
                          f"{v.get('requests', 20)} {v.get('kb', 80)} "
                          f"{v.get('disk', self.disk)} "
-                         f"{v.get('disk', self.disk)} 50 10 0 0 0 0")
+                         f"{v.get('disk', self.disk)} 50 10 0 0 0 0 0 0")
         for number, (state, text) in self.tasks.items():
             lines.append(f"O {number} {state} {text}")
         return "\n".join(lines) + "\n"
@@ -168,6 +183,7 @@ try:
         json.dump(dict(stay_s=8, settle_s=4, retry_s=2, disk_us=3000), f)
     start_controller()
     key = open(work + "/controller/key").read().strip()
+    start_relay()
     with open(work + "/home/host.json", "w") as f:
         json.dump(dict(name="x", controller=f"127.0.0.1:{port}", key=key,
                        listen="127.0.0.1", most_mb=0), f)
@@ -335,12 +351,38 @@ try:
              vmm("clear", "a b")[0], vmm("watch", "--x")[0],
              vmm("watch", "--once")[0]]
     check(codes == [2, 2, 4, 2, 2, 0], "wrong commands are refused", codes)
+
+    # --- the model -----------------------------------------------------------
+    supplied = "ml/forest.model"
+    if os.path.exists(supplied):
+        good = ask("mode")
+        text = open(supplied).read()
+        with open(work + "/controller/forest.model", "w") as f:
+            f.write(text[:len(text) // 2] + "9" + text[len(text) // 2 + 1:])
+        n = last()
+        os.kill(controller.pid, signal.SIGKILL)
+        controller.wait()
+        start_controller()
+        host = next(h for h in hosts if h.vms)
+        wait_for(lambda: len(re.findall("online", vmm("hosts")[1])) == 3)
+        time.sleep(3)
+        host.disk = 80000
+        found = wait_for(lambda: events("verdict", n) or events("marked", n))
+        host.disk = 200
+        bad = ask("mode")
+        check(good.get("model") == 1 and bad.get("model") == 0 and
+              len(events("model", n)) == 1 and found,
+              "with a damaged model, the rules go on alone",
+              (good, bad, events(None, n)))
     total = events()
     shown = vmm("watch", "--once", "--all")[1].strip().split("\n")
     check(len(shown) == len(total), "'vmm watch --all' shows all events",
           (len(shown), len(total)))
 finally:
     running = False
+    if relay:
+        relay.kill()
+        relay.wait()
     if controller:
         controller.terminate()
         controller.wait()

@@ -92,6 +92,7 @@ static int limited(long long value)
 
 struct vm_sample {
     long long at, run, wait, held, exits, requests, kb, disk_ns, standing;
+    long long flushes, flush_ns;
     long long packets, net_bytes, dropped, faults;
     uint64_t  times[COUNTERS_TIMES];
 };
@@ -142,6 +143,8 @@ static void take_sample(struct watched *w, long long at)
         s->requests += (long long)count_get(&d->requests);
         s->kb += (long long)count_get(&d->bytes) / 1024;
         s->disk_ns += (long long)count_get(&d->time_ns);
+        s->flushes += (long long)count_get(&d->flushes);
+        s->flush_ns += (long long)count_get(&d->flush_ns);
         for (unsigned t = 0; t < COUNTERS_TIMES; t++)
             s->times[t] += count_get(&d->times[t]);
         long long since = (long long)count_get(&d->since_ns);
@@ -175,6 +178,12 @@ static void summarize(const struct watched *w, struct vm_measure *v)
         v->requests = v->requests ? v->requests : 1;
         v->disk_us = limited((b->disk_ns - a->disk_ns) /
                              (b->requests - a->requests) / 1000);
+    }
+    v->flushes = RATE(flushes);
+    if (b->flushes > a->flushes) {
+        v->flushes = v->flushes ? v->flushes : 1;
+        v->flush_us = limited((b->flush_ns - a->flush_ns) /
+                              (b->flushes - a->flushes) / 1000);
     }
     v->disk_kb = RATE(kb);
     v->packets = RATE(packets);

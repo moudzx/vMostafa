@@ -1,6 +1,8 @@
 /*
- * From measurements to a verdict for each host. No machine learning: every
- * step can be followed by hand.
+ * From measurements to a verdict for each host. Every step can be followed by
+ * hand. If there is a model, it estimates how slow each VM is. By default, that
+ * is only shown, because it did not find sick hosts better than the rules. With
+ * use_model = 2, it also helps to decide.
  *
  * A host is sick if three things come together: one of its signals is far
  * from what the other hosts have, most of its VMs that need this resource are
@@ -35,7 +37,8 @@ const struct limits normal_limits = {
     .lost_pm = 7, .memory_pm = 100, .wait_pm = 250,
     .disk_most_us = 30000, .net_most_us = 20000,
     .host_moves = 2, .cluster_moves = 3, .stay_s = 600, .free_pm = 200,
-    .settle_s = 15, .retry_s = 10,
+    .settle_s = 15, .retry_s = 10, .slow_pm = 1500, .mild_pm = 1000,
+    .use_model = 1,
 };
 
 static const struct { const char *name; size_t at; long long least, most; }
@@ -50,6 +53,8 @@ static const struct { const char *name; size_t at; long long least, most; }
     FIELD(host_moves, 1, 3),         FIELD(cluster_moves, 1, 32),
     FIELD(stay_s, 0, 1000000),        FIELD(free_pm, 0, 1000),
     FIELD(settle_s, 1, 3600),         FIELD(retry_s, 1, 3600),
+    FIELD(record, 0, 1),              FIELD(slow_pm, 1000, 100000),
+    FIELD(mild_pm, 100, 1000),        FIELD(use_model, 0, 2),
 #undef FIELD
 };
 #define FIELDS (sizeof fields / sizeof fields[0])
@@ -318,6 +323,41 @@ static void update_vms(struct detect_host *h, const bool *bad, int normal_disk,
     }
 }
 
+/* What the model adds. It knows how slow a VM is, but not why. So it can only
+ * confirm a signal of the host that is not normal either. */
+static void ask_model(struct detect_host *hosts, unsigned count, unsigned self,
+                      bool *bad, const bool *mild, const struct limits *l,
+                      long long now)
+{
+    struct detect_host *h = &hosts[self];
+    double signals[SIGNALS];
+    bool confirmed[RESOURCES] = { false };
+    model_remember(h, (unsigned)(now / 1000));
+    for (unsigned i = 0; i < h->now.vm_count; i++) {
+        struct vm_state *s = &h->vm[i];
+        model_signals(hosts, count, self, i, signals);
+        s->slowdown = h->now.vm[i].busy ? 0 : model_estimate(l->model, signals);
+        s->slower = s->slower << 1 | (s->slowdown * 1000 >= l->slow_pm);
+    }
+    if (l->use_model < 2)
+        return;                              /* only for people to see */
+    for (unsigned r = 0; r < RESOURCES; r++) {
+        unsigned users = 0, slower = 0;
+        for (unsigned i = 0; i < h->now.vm_count; i++) {
+            bool user = uses(&h->now.vm[i], (enum resource)r, l);
+            users += user;
+            slower += user && often(h->vm[i].slower);
+        }
+        confirmed[r] = !bad[r] && mild[r] && slower > 0 && slower * 2 >= users;
+        bad[r] = bad[r] || confirmed[r];
+    }
+    for (unsigned i = 0; i < h->now.vm_count; i++)
+        for (unsigned r = 0; r < RESOURCES; r++)
+            if (bad[r] && often(h->vm[i].slower) &&
+                uses(&h->now.vm[i], (enum resource)r, l))
+                h->vm[i].slow[r] |= 1;
+}
+
 /* ---- The verdict --------------------------------------------------------- */
 
 static void say_ms(char *text, size_t size, int us)
@@ -580,7 +620,8 @@ void rules_step(struct detect_host *hosts, unsigned count,
         struct verdict v = nothing;
         if (fresh[i]) {
             int others[RESOURCES];
-            bool bad[RESOURCES];
+            bool bad[RESOURCES], mild[RESOURCES] = { false };
+            bool same[RESOURCES];            /* as on most other hosts */
             for (unsigned r = 0; r < RESOURCES; r++) {
                 int values[DETECT_HOSTS];
                 unsigned n = 0;
@@ -594,15 +635,24 @@ void rules_step(struct detect_host *hosts, unsigned count,
                 bad[r] = r == STALL || others[r] < 0
                     ? unusual[i][r]
                     : value >= limit_of(l, (enum resource)r, others[r]);
+                if (r != STALL && others[r] >= 0)
+                    mild[r] = value >= others[r] +
+                              (long long)(limit_of(l, (enum resource)r,
+                                                   others[r]) - others[r]) *
+                              l->mild_pm / 1000;
                 if (may_be_our_own(h, (enum resource)r, somewhere, now))
-                    bad[r] = false;
+                    bad[r] = mild[r] = false;
+                same[r] = shared;
                 h->shared[r] = h->shared[r] << 1 | (shared && unusual[i][r]);
-                h->abnormal[r] = h->abnormal[r] << 1 | (bad[r] && !shared);
                 if (others[r] < 0 && h->normal[r] > 0)
                     others[r] = h->normal[r];
             }
             h->full = h->full << 1 | (h->now.used_pm >= HOST_FULL);
             update_vms(h, bad, others[DISK] > 0 ? others[DISK] : 0, l);
+            if (l->model)
+                ask_model(hosts, count, i, bad, mild, l, now);
+            for (unsigned r = 0; r < RESOURCES; r++)
+                h->abnormal[r] = h->abnormal[r] << 1 | (bad[r] && !same[r]);
             v = judge(h, others, l);
         }
         /* Something that lasts for only a moment is not worth a word. */

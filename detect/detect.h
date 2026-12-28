@@ -2,6 +2,7 @@
  * Which host is sick, and what to do about it.
  *
  *   measure.c   what a host has measured, as text for the controller
+ *   model.c     how much slower is a VM? An estimate, learned from examples
  *   rules.c     from measurements to a verdict for each host
  *   policy.c    from verdicts to moves, within strict limits
  *
@@ -21,6 +22,7 @@
 #define DETECT_HOSTS 32
 #define DETECT_ORDERS 4                      /* at once, for one host */
 #define UNKNOWN      (-1)
+#define RECENT       6                       /* seconds */
 
 /* ---- Measurements -------------------------------------------------------- */
 
@@ -43,6 +45,7 @@ struct vm_measure {
     int  faults;                             /* memory that came back from the
                                               * swap space */
     int  swapped_mb;                         /* memory that is still there */
+    int  flushes, flush_us;                  /* "save everything" to the disk */
 };
 enum order_state { ORDER_NONE, ORDER_RUNNING, ORDER_DONE, ORDER_FAILED };
 struct order_report {
@@ -97,6 +100,14 @@ struct limits {
     int free_pm;                             /* of the memory at its new host */
     int settle_s;                            /* until we ask: did it help? */
     int retry_s;                             /* after a move that failed */
+    int record;                              /* 1: keep all reports in a file */
+    int slow_pm;                             /* so slow is slow: 1500 is 1.5 x */
+    int mild_pm;                             /* a signal counts from this part
+                                              * of its limit, if the model says
+                                              * that the VMs are slow */
+    int use_model;                           /* 0: no, 1: only show what it says,
+                                              * 2: it helps to decide */
+    const struct model *model;               /* NULL: only the rules */
 };
 extern const struct limits normal_limits;
 /* Returns false if there is no such limit, or if it makes no sense. */
@@ -116,6 +127,11 @@ struct vm_state {
     long long id;
     unsigned  slow[RESOURCES];               /* one bit per second */
     unsigned  held, full;
+    int       worst[RECENT];                 /* for the model */
+    double    usual[3];
+    unsigned  seen;
+    double    slowdown;                      /* 0: not known */
+    unsigned  slower;                        /* one bit per second */
 };
 struct detect_host {
     char      name[DETECT_NAME + 1];         /* "" : nobody */
@@ -133,6 +149,7 @@ struct detect_host {
     long long moving_ms;                     /* a VM left, or was saved */
     long long stall_ms[3];                   /* the last three */
     int       stall_us;
+    int       worst[RECENT];                 /* for the model */
     struct vm_state vm[DETECT_VMS];
 };
 /* Call this once per second. */
@@ -142,6 +159,41 @@ void rules_step(struct detect_host *hosts, unsigned count,
 void rules_forget(struct detect_host *h, long long now_ms);
 bool rules_vm_is_slow(const struct detect_host *h, long long vm);
 bool rules_vm_lacks(const struct detect_host *h, long long vm, enum resource r);
+
+/* ---- The model ----------------------------------------------------------- */
+
+/* What it sees of a VM. "more" is compared with the other hosts, and "change"
+ * with the last half minute. There are no names of VMs, apps or hosts. */
+#define ALL_SIGNALS                                                          \
+    SIGNAL(vm_run) SIGNAL(vm_wait) SIGNAL(vm_wait_part) SIGNAL(vm_held)      \
+    SIGNAL(vm_exits) SIGNAL(vm_requests) SIGNAL(vm_disk_kb)                  \
+    SIGNAL(vm_disk_us) SIGNAL(vm_disk_worst) SIGNAL(vm_disk_recent)          \
+    SIGNAL(vm_flushes) SIGNAL(vm_flush_us) SIGNAL(vm_packets)                \
+    SIGNAL(vm_net_kb) SIGNAL(vm_faults) SIGNAL(vm_swapped)                   \
+    SIGNAL(vm_packets_change) SIGNAL(vm_run_change)                          \
+    SIGNAL(vm_requests_change) SIGNAL(others_wait) SIGNAL(others_run)        \
+    SIGNAL(others_disk_kb) SIGNAL(host_used) SIGNAL(host_late)               \
+    SIGNAL(host_cpu_pressure) SIGNAL(host_memory_pressure)                   \
+    SIGNAL(host_disk_us) SIGNAL(host_disk_recent) SIGNAL(host_net_us)        \
+    SIGNAL(host_lost) SIGNAL(more_disk_us) SIGNAL(more_net_us)               \
+    SIGNAL(more_late) SIGNAL(more_lost) SIGNAL(more_memory_pressure)
+enum signal_index {
+#define SIGNAL(name) name,
+    ALL_SIGNALS
+#undef SIGNAL
+    SIGNALS
+};
+extern const char *const signal_names[SIGNALS];
+struct model;
+/* NULL if the file is missing, or damaged, or made for another version. */
+struct model *model_read(const char *path);
+void model_free(struct model *m);
+void model_signals(const struct detect_host *hosts, unsigned count,
+                   unsigned host, unsigned vm, double *signals);
+/* Once per second, after model_signals */
+void model_remember(struct detect_host *h, unsigned second);
+/* How many times slower it is. 0 if it has never seen anything like that. */
+double model_estimate(const struct model *m, const double *signals);
 
 /* ---- What to do ---------------------------------------------------------- */
 

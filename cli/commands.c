@@ -33,13 +33,13 @@ static void own_folder(char path[PATH_MAX])
         *slash = '\0';
 }
 
-/* The supplied kernel is in the project, or in lib/vmm after installing. */
-static bool find_supplied(const char *file, char result[PATH_MAX])
+/* The supplied files are in the project, or in lib/vmm after installing. */
+bool find_supplied(const char *file, char result[PATH_MAX])
 {
-    static const char *const places[] = { "guest/out", "../lib/vmm" };
+    static const char *const places[] = { "guest/out", "ml", "../lib/vmm" };
     char own[PATH_MAX], path[PATH_MAX];
     own_folder(own);
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
         snprintf(path, sizeof path, "%.3900s/%s/%s", own, places[i], file);
         if (realpath(path, result))
             return true;

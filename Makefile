@@ -11,8 +11,8 @@ GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
 GUEST_LINK  := -nostdlib -static -no-pie -Wl,--build-id=none \
                -Wl,-z,max-page-size=4096 -T testos/linker.ld
 
-CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c common/cluster.c
-CLI_SRC    := $(wildcard cli/*.c lab/*.c detect/*.c) common/json.c common/saved.c common/cluster.c
+CORE_SRC   := $(wildcard core/*.c) common/json.c common/saved.c common/cluster.c common/secure.c
+CLI_SRC    := $(wildcard cli/*.c lab/*.c detect/*.c) common/json.c common/saved.c common/cluster.c common/secure.c
 HEADERS    := $(wildcard core/*.h cli/*.h common/*.h lab/*.h detect/*.h) include/vmm_abi.h
 TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/interrupts.c testos/memory.c testos/virtio.c \
@@ -20,14 +20,14 @@ TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/nettest.c testos/abuse.c testos/selftest.c \
                 testos/main.c)
 
-.PHONY: all run linux guest test test-lab fuzz debian test-apps compare soak install uninstall clean
+.PHONY: all run linux guest test test-lab fuzz debian test-apps compare soak model-data install uninstall clean
 all: vmm-run vmm build/testos.bin
 
 vmm-run: $(CORE_SRC) $(HEADERS)
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS)
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS) -lssl -lcrypto
 
-vmm: $(CLI_SRC) $(HEADERS)
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CLI_SRC) $(LDFLAGS) -lm
+vmm: $(CLI_SRC) $(HEADERS) cli/dashboard.html
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CLI_SRC) $(LDFLAGS) -lm -lssl -lcrypto
 
 build:
 	mkdir -p build
@@ -69,7 +69,7 @@ guest:
 	bash guest/build.sh
 
 test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
-      build/faults/vmm-run build/faults/vmm build/ruletest
+      build/faults/vmm-run build/faults/vmm build/ruletest build/modeltest build/securetest build/sandbox
 	bash tests/m1.sh
 	bash tests/m2.sh
 	bash tests/m3.sh
@@ -78,6 +78,8 @@ test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
 	bash tests/m6.sh
 	bash tests/m7.sh
 	bash tests/m9-rules.sh
+	bash tests/m10.sh
+	bash tests/m11.sh
 
 # A small program that runs in the VM and on the host, to test the network.
 build/netcheck: tests/netcheck.c | build
@@ -104,6 +106,29 @@ test-lab: all build/netcheck build/labprobe
 	bash tests/m8.sh
 	bash tests/m9.sh
 
+# The model: customers for the apps, and recorded reports for the real rules.
+build/load: ml/load.c | build
+	$(CC) $(HOST_FLAGS) -O2 -pthread -o $@ $< -lm
+
+build/replay: ml/replay.c $(wildcard detect/*.c) detect/detect.h | build
+	$(CC) $(HOST_FLAGS) -O2 -o $@ ml/replay.c $(wildcard detect/*.c) -lm
+
+build/modeltest: tests/modeltest.c $(wildcard detect/*.c) detect/detect.h | build
+	$(CC) $(HOST_FLAGS) -O2 -o $@ tests/modeltest.c $(wildcard detect/*.c) -lm
+
+# Encrypted connections, alone and for tests that know no TLS.
+build/securetest: tests/secure.c common/secure.c common/cluster.c common/json.c $(HEADERS) | build
+	$(CC) $(HOST_FLAGS) -O2 -pthread -o $@ tests/secure.c common/secure.c \
+	      common/cluster.c common/json.c -lssl -lcrypto
+
+build/sandbox: tests/sandbox.c core/sandbox.c core/sandbox.h | build
+	$(CC) $(HOST_FLAGS) -O2 -pthread -o $@ tests/sandbox.c core/sandbox.c
+
+# Collects the data for the model in the fault lab. This takes 2.5 hours. See
+# ml/run.sh.
+model-data: all build/load
+	bash ml/run.sh
+
 # Measures disk and network, in our VMs and in those of QEMU.
 build/bench: tests/bench.c | build
 	$(CC) $(HOST_FLAGS) -O2 -static -pthread -o $@ $<
@@ -127,16 +152,16 @@ soak: all build/netcheck
 MINUTES ?= 60
 build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
-	      -fno-sanitize-recover=all -pthread -o $@ $(CORE_SRC)
+	      -fno-sanitize-recover=all -pthread -o $@ $(CORE_SRC) -lssl -lcrypto
 
-build/vmm-checked: $(CLI_SRC) $(HEADERS) | build
+build/vmm-checked: $(CLI_SRC) $(HEADERS) cli/dashboard.html | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
-	      -fno-sanitize-recover=all -pthread -o $@ $(CLI_SRC) -lm
+	      -fno-sanitize-recover=all -pthread -o $@ $(CLI_SRC) -lm -lssl -lcrypto
 
 # A hypervisor that can be broken at exact points. Only for the tests.
 build/faults/vmm-run: $(CORE_SRC) $(HEADERS) | build
 	mkdir -p build/faults
-	$(CC) $(HOST_FLAGS) $(CFLAGS) -DVMM_FAULTS -pthread -o $@ $(CORE_SRC)
+	$(CC) $(HOST_FLAGS) $(CFLAGS) -DVMM_FAULTS -pthread -o $@ $(CORE_SRC) -lssl -lcrypto
 
 build/faults/vmm: vmm | build
 	mkdir -p build/faults
@@ -152,7 +177,7 @@ install:
 		{ echo "run 'make' and 'make guest' first"; exit 1; }
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/vmm
 	install -m 755 vmm vmm-run $(DESTDIR)$(PREFIX)/bin
-	install -m 644 guest/out/bzImage guest/out/initramfs.cpio.gz \
+	install -m 644 guest/out/bzImage guest/out/initramfs.cpio.gz ml/forest.model \
 		$(DESTDIR)$(PREFIX)/lib/vmm
 
 uninstall:

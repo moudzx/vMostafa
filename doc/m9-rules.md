@@ -282,13 +282,13 @@ still runs, both sides wait for 30 seconds now.
 ## Limits of this milestone
 
 - **Mild faults are not always found.** 0.5% lost packets or 80% of the
-  processors left are too close to normal. The machine learning in milestone 10
-  gets the same measurements, and has to do better.
+  processors left are too close to normal. The model of [milestone 10](m10-model.md) does not
+  find them either.
 - **From outside, nobody sees how long a program waits for the network.** If the
   network of a host is sick, every VM that uses it counts as slow.
 - **A slowdown is not measured, only noticed.** The rules know that requests
   take longer. They do not know what this means for the program in the VM.
-  Milestone 10 is about that.
+  [Milestone 10](m10-model.md) is about that.
 - **A bad network makes moving slow.** With 8% lost packets in each direction,
   25 MB took between 20 and 60 seconds in the emulated machine. A large VM would
   take hours, and gives up after ten minutes. Linux 6.15 and later wait less

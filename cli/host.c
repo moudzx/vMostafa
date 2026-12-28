@@ -7,6 +7,7 @@
 #include "cli.h"
 #include "cluster.h"
 #include "json.h"
+#include "secure.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -225,6 +226,14 @@ static void receive_vm(int fd)
     char key[CLUSTER_KEY + 1], command[16];
     long long vm = 0, network = 0, memory = 0;
     struct timeval limit = { .tv_sec = 5 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    struct secure *secure = secure_new(fd, self.key, true);
+    if (!secure || secure_handshake(secure) != 1 ||
+        (fd = secure_socket(secure, true)) < 0) {
+        service_say("a stranger was refused");
+        return;
+    }
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     if (!cluster_read_line(fd, line, sizeof line))

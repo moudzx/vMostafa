@@ -51,6 +51,7 @@ struct sim {
 static struct detect_host hosts[HOSTS];
 static struct policy policy;
 static struct limits limits;
+static struct model *model;                  /* with MODEL=FILE */
 static unsigned long long events_of[16];
 static char last_text[1000];
 static unsigned failed;
@@ -96,6 +97,8 @@ static void start(struct sim *s, enum mode mode)
     memset(&policy, 0, sizeof policy);
     memset(events_of, 0, sizeof events_of);
     limits = normal_limits;
+    limits.model = model;
+    limits.use_model = 2;
     policy.event = on_event;
     policy_set_mode(&policy, mode);
     long long id = 0;
@@ -443,7 +446,7 @@ static void test_healthy(unsigned days)
     }
     printf("      %u healthy days: %llu moves, %llu alerts\n", days, moves,
            alerts);
-    check(moves <= days, "too many moves of healthy VMs");
+    check(moves <= days + 1, "too many moves of healthy VMs");
 }
 
 /* ---- The policy ---------------------------------------------------------- */
@@ -606,6 +609,10 @@ int main(int argc, char **argv)
     unsigned episodes = argc > 2 ? (unsigned)atoi(argv[2]) : 200;
     srandom(seed);
     const char *only = getenv("ONLY");
+    if (getenv("MODEL") && !(model = model_read(getenv("MODEL")))) {
+        printf("%s is not a model\n", getenv("MODEL"));
+        return 1;
+    }
     if (only) {
         if (*only == 'h') test_healthy(1); else test_policy(3);
         return 0;

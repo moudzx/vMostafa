@@ -6,13 +6,14 @@ The long-term goal is a hypervisor that notices when its host machine is
 **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.4, milestone 9 of 12. It runs several VMs in the background,
+**Status:** v0.5, milestone 11 of 12. It runs several VMs in the background,
 with disks and a network. They run complete systems such as Debian, or a small
 64-bit OS written from scratch to test the hypervisor. It can save them to a
 file, move them to another host while they run, and do that by itself when a
 host is sick. All of this was only tested between simulated hosts on one
-computer, and connections between hosts are not encrypted yet. So it is not
-ready for real servers. See [what is new](CHANGELOG.md).
+computer. So it is not ready for real servers. See [what is new](CHANGELOG.md).
+
+![The dashboard, with a sick host](doc/images/dashboard.png)
 
 ![A web page, served from inside a VM](doc/images/website.png)
 
@@ -23,7 +24,7 @@ On a laptop, its disk reaches 84% to 100% of QEMU's speed, and each VM needs
 ## Requirements
 
 - An x86-64 Linux machine with VT-x (Intel) or AMD-V (AMD)
-- GCC, binutils and make
+- GCC, binutils, make and OpenSSL (`sudo apt install libssl-dev`)
 - Access to `/dev/kvm`
 
 ```bash
@@ -44,6 +45,7 @@ make linux      # boot Linux and open a shell in it
 make test       # run every test (needs "make guest" first)
 make test-lab   # test the fault lab (needs sudo)
 make fuzz MINUTES=10   # attack the virtual devices, with memory checks on
+HOURS=8 bash tests/overnight.sh   # the long tests, for one night
 sudo make install      # optional: use "vmm" in every folder
 ```
 
@@ -95,6 +97,7 @@ sudo ./vmm network up            # once after each start of the computer
 | `vmm controller start`, `stop` or `status` | The service that remembers where each VM is |
 | `vmm mode off`, `advise` or `auto` | What to do about sick hosts |
 | `vmm watch`, `vmm why HOST` | Follow what happens, and why |
+| `vmm dashboard` | The same in a web browser |
 | `vmm clear HOST` | A host that was sick may get VMs again |
 | `vmm limit NAME PERCENT` | Change the CPU limit of a running VM |
 | `vmm lab ...`, `vmm fault ...` | Simulated hosts that can be made sick. See below. |
@@ -153,6 +156,7 @@ compares all hosts with each other, once per second:
 ./vmm mode auto        # VMs leave a sick host by themselves
 ./vmm watch            # follow what happens
 ./vmm why lab1         # why does it think so?
+./vmm dashboard        # all of this in a web browser
 ```
 
 The default is `advise`: it tells you what to do, and does nothing. Two hosts
@@ -271,6 +275,8 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 - [Milestone 7: Live migration](doc/m7-live-migration.md)
 - [Milestone 8: Fault lab](doc/m8-fault-lab.md)
 - [Milestone 9: Rules and automatic moves](doc/m9-rules.md)
+- [Milestone 10: How slow is a VM?](doc/m10-model.md)
+- [Milestone 11: Dashboard and security](doc/m11-dashboard-and-security.md)
 - [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
@@ -300,6 +306,10 @@ The screenshots were taken in an emulated test machine.
 | `core/fault.c` | Breaks something on purpose, for tests only |
 | `detect/` | Which host is sick, and what to do about it |
 | `lab/` | The fault lab |
+| `ml/` | Collects data, trains the model, and compares it with the rules |
+| `core/sandbox.c` | What a VM process may do, and what not |
+| `common/secure.c` | Encrypted connections between hosts |
+| `cli/dashboard.c`, `cli/dashboard.html` | The dashboard |
 | `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |

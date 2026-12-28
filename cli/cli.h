@@ -138,6 +138,7 @@ int  measure_start(const struct cluster *self, const char *address);
 
 /* automation.c: verdicts and moves, inside the controller */
 /* "decide" writes a line into the journal, and then applies it. */
+bool find_supplied(const char *file, char result[PATH_MAX]);
 int  automation_open(const char *folder,
                      void (*decide)(const char *format, ...));
 /* A line of the controller's journal, or false if it is not one of ours. */
@@ -165,6 +166,9 @@ int  command_mode(int argc, char **argv);
 int  command_watch(int argc, char **argv);
 int  command_why(int argc, char **argv);
 int  command_clear(int argc, char **argv);
+
+/* dashboard.c: the same for a browser */
+int  command_dashboard(int argc, char **argv);
 
 /* network.c */
 int  command_network(int argc, char **argv);

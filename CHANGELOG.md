@@ -1,5 +1,29 @@
 # Changes
 
+## v0.5: a model, a dashboard, encryption (28 December 2026)
+
+**New**
+
+- `vmm why` estimates how many times slower each VM is than it should be. A
+  model has learned this from 6.4 million real requests to Redis, Nginx and
+  PostgreSQL. It only informs: for finding sick hosts, it was not better than
+  the rules. See [milestone 10](doc/m10-model.md).
+- `vmm dashboard` shows all hosts, the reasons for each verdict and all events
+  in a web browser.
+- All connections between hosts are encrypted with TLS 1.3. Both sides must know
+  the key of the cluster.
+- The process of a VM has a list of system calls. It cannot start programs, get
+  more rights, or touch other processes.
+- The measurements contain how often a VM saves everything to its disk, and how
+  long that takes. With `"record": 1` in `limits.json`, the controller keeps all
+  of them in a file.
+
+**Changed**
+
+- `vmm` needs OpenSSL now: `sudo apt install libssl-dev`
+- Hosts and controllers of older versions cannot talk to this one. Update all of
+  them together. Snapshots of older versions still work.
+
 ## v0.4: sick hosts (28 December 2026)
 
 `vmm` now notices when a host is sick but not dead, says why, and can move its

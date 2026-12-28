@@ -12,10 +12,11 @@ void measure_print(FILE *f, const struct host_measure *m)
     for (unsigned i = 0; i < m->vm_count; i++) {
         const struct vm_measure *v = &m->vm[i];
         fprintf(f, "V %lld %s %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d "
-                   "%d %d\n", v->id, v->name, v->busy, v->memory_mb, v->limit,
+                   "%d %d %d %d\n", v->id, v->name, v->busy, v->memory_mb, v->limit,
                 v->run_pm, v->wait_pm, v->held_pm, v->exits, v->requests,
                 v->disk_kb, v->disk_us, v->disk_worst_us, v->packets,
-                v->net_kb, v->dropped, v->full, v->faults, v->swapped_mb);
+                v->net_kb, v->dropped, v->full, v->faults, v->swapped_mb,
+                v->flushes, v->flush_us);
     }
     for (unsigned i = 0; i < DETECT_ORDERS; i++)
         if (m->order[i].id)
@@ -50,17 +51,17 @@ static bool parse_vm(const char *line, struct vm_measure *v)
 {
     int end = 0;
     if (sscanf(line, "V %lld %32s %d %d %d %d %d %d %d %d %d %d %d %d %d %d "
-                     "%d %d %d%n", &v->id, v->name, &v->busy, &v->memory_mb,
+                     "%d %d %d %d %d%n", &v->id, v->name, &v->busy, &v->memory_mb,
                &v->limit, &v->run_pm, &v->wait_pm, &v->held_pm, &v->exits,
                &v->requests, &v->disk_kb, &v->disk_us, &v->disk_worst_us,
                &v->packets, &v->net_kb, &v->dropped, &v->full,
-               &v->faults, &v->swapped_mb, &end) != 19 || line[end] || v->id < 0)
+               &v->faults, &v->swapped_mb, &v->flushes, &v->flush_us, &end) != 21 || line[end] || v->id < 0)
         return false;
     const int all[] = { v->busy, v->memory_mb, v->limit, v->run_pm,
                         v->wait_pm, v->held_pm, v->exits, v->requests,
                         v->disk_kb, v->disk_us, v->disk_worst_us, v->packets,
                         v->net_kb, v->dropped, v->full, v->faults,
-                        v->swapped_mb };
+                        v->swapped_mb, v->flushes, v->flush_us };
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++)
         if (!in_range(all[i], 0))
             return false;

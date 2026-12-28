@@ -38,6 +38,8 @@ static const struct {
     { "why", command_why, "HOST [--raw]", "Explain the verdict about a host" },
     { "mode", command_mode, "[off|advise|auto]",
       "What to do about sick hosts: nothing, give advice, or move VMs" },
+    { "dashboard", command_dashboard, "[--port PORT]",
+      "Show all of this in a web browser" },
     { "clear", command_clear, "HOST",
       "A host that was marked as sick is healthy again" },
     { "limit", command_limit, "NAME PERCENT",

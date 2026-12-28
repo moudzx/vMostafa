@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vmm</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --back: #f4f5f3; --card: #ffffff; --line: #d9dcd6; --text: #1c211d;
+  --soft: #5c655e; --ok: #1f7a46; --bad: #b3261e; --warn: #8a5a00;
+  --bad-back: #fbeae8; --warn-back: #fbf2dd; --mark: #1d5fa8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #151816; --card: #1e2320; --line: #353c37; --text: #e8ebe8;
+    --soft: #a3ada6; --ok: #6cc793; --bad: #ff9a90; --warn: #e6b95c;
+    --bad-back: #3a201e; --warn-back: #352b16; --mark: #86b8ee;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--text);
+  font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0; font-weight: 650;
+  text-wrap: balance; }
+h2 { font-size: 17px; margin: 0; font-weight: 650; }
+header { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end;
+  justify-content: space-between; margin-bottom: 20px; }
+.small { color: var(--soft); font-size: 13px; }
+.num, td { font-variant-numeric: tabular-nums; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0; margin-bottom: 4px; }
+.modes { display: flex; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); overflow: hidden; }
+.modes label { padding: 7px 14px; cursor: pointer; }
+.modes label + label { border-left: 1px solid var(--line); }
+.modes input { position: absolute; opacity: 0; }
+.modes label:has(:checked) { background: var(--text); color: var(--back); }
+.modes label:has(:focus-visible) { outline: 3px solid var(--mark);
+  outline-offset: -3px; }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--soft); background: var(--card); color: var(--text); }
+button:focus-visible, .scroll:focus-visible { outline: 3px solid var(--mark);
+  outline-offset: 2px; }
+.notice { padding: 10px 14px; border-radius: 6px; background: var(--warn-back);
+  margin: 0 0 16px; }
+#hosts { display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); }
+.host { background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: 16px; min-width: 0; }
+.host.bad { border-color: var(--bad); }
+.head { display: flex; justify-content: space-between; gap: 12px;
+  align-items: baseline; }
+.state { font-weight: 650; white-space: nowrap; }
+.ok { color: var(--ok); } .bad .state { color: var(--bad); }
+.warn .state { color: var(--warn); } .fine .state { color: var(--ok); }
+.off .state { color: var(--soft); }
+.why { margin: 10px 0 0; padding: 8px 12px 8px 28px; border-radius: 6px;
+  background: var(--warn-back); }
+.bad .why { background: var(--bad-back); }
+.signals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
+  margin: 14px 0; }
+.signal { min-width: 0; }
+.signal b { font-weight: 600; white-space: nowrap; }
+.signal div { display: flex; justify-content: space-between; gap: 8px; }
+svg { display: block; width: 100%; height: 28px; }
+polyline { fill: none; stroke: var(--mark); stroke-width: 1.5;
+  vector-effect: non-scaling-stroke; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th { font-weight: 500; color: var(--soft); font-size: 13px; text-align: right; }
+td { text-align: right; } th:first-child, td:first-child { text-align: left; }
+th, td { padding: 4px 0 4px 10px; border-top: 1px solid var(--line);
+  white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 0; }
+.slow { color: var(--bad); font-weight: 650; }
+.log { background: var(--card); border: 1px solid var(--line); margin-top: 8px;
+  border-radius: 8px; max-height: 340px; overflow: auto; padding: 4px 16px; }
+.log li { display: grid; grid-template-columns: 70px 84px 1fr; gap: 10px;
+  padding: 6px 0; border-top: 1px solid var(--line); }
+.log li:first-child { border-top: 0; }
+.log ol { list-style: none; margin: 0; padding: 0; }
+.log span:last-child { overflow-wrap: anywhere; }
+section { margin-top: 28px; }
+@media (max-width: 520px) {
+  .log li { grid-template-columns: 64px 1fr; }
+  .log span:last-child { grid-column: 1 / -1; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 id="title" role="status">Connecting</h1>
+      <div class="small" id="below"></div>
+    </div>
+    <fieldset id="modes" hidden>
+      <legend class="small">What to do about sick hosts</legend>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="off"> Nothing</label>
+        <label><input type="radio" name="mode" value="advise"> Advise</label>
+        <label><input type="radio" name="mode" value="auto"> Move VMs</label>
+      </div>
+    </fieldset>
+  </header>
+  <p class="notice" id="notice" role="alert" hidden></p>
+  <div id="hosts"></div>
+  <section id="past" hidden>
+    <h2>What happened</h2>
+    <div class="log scroll" tabindex="0" aria-label="Events"><ol id="events"></ol></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1) || sessionStorage.getItem("token") || "";
+sessionStorage.setItem("token", token);
+if (location.hash) history.replaceState(null, "", "/");
+const POINTS = 120;                    // two minutes
+const cards = {}, past = {};
+let lastEvent = -1, message = "";
+
+// All texts from outside go through here, never into HTML.
+function make(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function say(e, text) { if (e.textContent !== text) e.textContent = text; }
+function ms(us) {
+  return us < 0 ? "unknown" : us < 1000 ? us + " µs"
+    : us < 10000 ? (us / 1000).toFixed(1) + " ms" : Math.round(us / 1000) + " ms";
+}
+async function ask(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token },
+    body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+  const data = await r.json();
+  if (!r.ok) throw Object.assign(new Error(data.error), { status: r.status });
+  return data;
+}
+async function order(op, name) {
+  try { await ask("/api/do", { op, name }); message = ""; }
+  catch (e) { message = "That did not work: " + e.message + "."; }
+  update();
+}
+
+// The numbers of a host, see measure_print in detect/measure.c
+function parse(raw) {
+  const host = { vms: [] };
+  for (const line of (raw || "").split("\n")) {
+    const w = line.split(" "), n = w.map(Number);
+    if (w[0] === "H")
+      Object.assign(host, { cpus: n[1], used: n[2], memory: n[6], free: n[7],
+        pressure: n[5], disk: n[8], net: n[10], lost: n[11] });
+    if (w[0] === "V")
+      host.vms.push({ name: w[2], run: n[6], wait: n[7], requests: n[10],
+        disk: n[12] });
+  }
+  return host;
+}
+const SIGNALS = [
+  ["disk", "Disk", h => ms(h.disk), "Time that a small read takes"],
+  ["net", "Network", h => ms(h.net) + (h.lost ? `, ${h.lost / 10}% lost` : ""),
+   "Time until the nearest host answers"],
+  ["used", "Processors", h => Math.round(h.used / 10) + "% busy", "In use"],
+  ["taken", "Memory", h => `${((h.memory - h.free) / 1024).toFixed(1)} of ${
+    (h.memory / 1024).toFixed(1)} GB`, "In use"],
+];
+function kind(online, health) {
+  if (!online) return ["off", "○ Offline"];
+  if (health === "healthy") return ["fine", "● Healthy"];
+  if (health === "sick") return ["bad", "▲ Sick"];
+  if (health === "was sick") return ["warn", "◆ Was sick"];
+  if (health === "no data") return ["off", "○ No data yet"];
+  return ["warn", "◆ " + health[0].toUpperCase() + health.slice(1)];
+}
+
+function newCard(name) {
+  const c = { box: make("article", "host"), signals: {} };
+  const head = make("div", "head"), title = make("h2", "", name);
+  title.id = "host-" + name;
+  c.box.setAttribute("aria-labelledby", title.id);
+  c.state = make("span", "state");
+  head.append(title, c.state);
+  c.address = make("div", "small num");
+  c.why = make("ul", "why");
+  c.clear = make("button", "", "It is healthy again");
+  c.clear.style.marginTop = "10px";
+  c.clear.title = "Takes the mark away, so that it may get VMs";
+  c.clear.onclick = () => order("clear", name);
+  const grid = make("div", "signals");
+  for (const [key, label, , help] of SIGNALS) {
+    const s = make("div", "signal"), row = make("div");
+    s.title = help;
+    const value = make("b", "num");
+    row.append(make("span", "small", label), value);
+    s.append(row);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${POINTS - 1} 28`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS(svg.namespaceURI, "polyline");
+    svg.append(line);
+    s.append(svg);
+    c.signals[key] = { value, line };
+    grid.append(s);
+  }
+  const scroll = make("div", "scroll"), table = make("table");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("aria-label", "VMs of " + name);
+  const top = make("tr");
+  for (const t of ["VM", "CPU", "Disk/s", "Request", "Slowdown"]) {
+    const th = make("th", "", t);
+    th.scope = "col";
+    top.append(th);
+  }
+  c.rows = make("tbody");
+  const thead = make("thead");
+  thead.append(top);
+  table.append(thead, c.rows);
+  scroll.append(table);
+  c.none = make("div", "small", "No VMs");
+  c.table = scroll;
+  c.box.append(head, c.address, c.why, c.clear, grid, scroll, c.none);
+  return c;
+}
+
+function draw(line, values, least) {
+  const most = Math.max(least, ...values) * 1.1;
+  const from = POINTS - values.length;
+  line.setAttribute("points", values.map((v, i) =>
+    `${from + i},${(27 - 26 * Math.max(0, v) / most).toFixed(1)}`).join(" "));
+}
+
+function showHost(name, address, online, health, why) {
+  const c = cards[name] || (cards[name] = newCard(name));
+  if (!c.box.isConnected) $("hosts").append(c.box);
+  const [style, text] = kind(online, health);
+  c.box.className = "host " + style;
+  say(c.state, text);
+  say(c.address, address);
+  const lines = [];
+  let slowdown = {}, slow = {}, table = false;
+  for (let i = 1; why && why["line" + i] !== undefined; i++) {
+    const t = why["line" + i];
+    if (t.startsWith("  - ")) lines.push(t.slice(4));
+    // VM CPU WAITS DISK/S REQUEST(two words, or -) PACKETS/S SLOWDOWN STATE
+    const w = t.trim().split(/\s+/);
+    if (table && w.length > 5) {
+      slowdown[w[0]] = w[w.length - 2];
+      slow[w[0]] = w[w.length - 1] === "slow";
+    }
+    if (w[0] === "VM") table = true;
+  }
+  const marked = health === "sick" || health === "was sick";
+  if (health === "was sick" && lines.length === 0)
+    lines.push("It was sick, and gets no VMs until somebody says that it is " +
+      "healthy again");
+  c.why.hidden = lines.length === 0 || !online;
+  if (c.why.dataset.text !== lines.join("\n")) {
+    c.why.dataset.text = lines.join("\n");
+    c.why.replaceChildren(...lines.map(l => make("li", "", l)));
+  }
+  c.clear.hidden = !(marked && online);
+
+  const h = parse(online && why ? why.raw : "");
+  const known = h.cpus !== undefined;
+  h.taken = known ? h.memory - h.free : 0;
+  const p = past[name] || (past[name] = {});
+  const least = { disk: 2000, net: 1000, used: 1000, taken: h.memory || 1 };
+  for (const [key, , show] of SIGNALS) {
+    const s = c.signals[key], list = p[key] || (p[key] = []);
+    say(s.value, known ? show(h) : "–");
+    if (known) list.push(h[key]);
+    if (list.length > POINTS) list.shift();
+    draw(s.line, list, least[key]);
+  }
+  c.table.hidden = h.vms.length === 0;
+  c.none.hidden = h.vms.length > 0;
+  c.rows.replaceChildren(...h.vms.sort((a, b) => a.name < b.name ? -1 : 1)
+    .map(v => {
+      const tr = make("tr");
+      tr.append(make("td", "", v.name),
+        make("td", "", Math.round(v.run / 10) + "%"),
+        make("td", "", String(v.requests)),
+        make("td", "", v.requests ? ms(v.disk) : "–"),
+        make("td", slow[v.name] ? "slow" : "",
+          slow[v.name] ? (slowdown[v.name] === "-" ? "slow"
+            : slowdown[v.name] + " slow") : slowdown[v.name] || "–"));
+      return tr;
+    }));
+}
+
+function show(state) {
+  const seen = [], bad = [], odd = [];
+  for (let i = 1; state.list["host" + i] !== undefined; i++) {
+    const name = state.list["host" + i], online = state.list[`host${i}_online`];
+    const health = state.list[`host${i}_health`];
+    seen.push(name);
+    if (!online || health === "sick") bad.push([name, online ? "sick" : "offline"]);
+    else if (health !== "healthy") odd.push([name, health]);
+    showHost(name, state.list[`host${i}_address`], online, health,
+      state.why[name]);
+  }
+  for (const name in cards)
+    if (!seen.includes(name)) { cards[name].box.remove(); delete cards[name]; }
+  let vms = 0;
+  while (state.list["vm" + (vms + 1)] !== undefined) vms++;
+  const list = [...bad, ...odd].map(([n, h]) => `${n}: ${h}`).join(", ");
+  say($("title"), seen.length === 0 ? "No host has reported yet"
+    : bad.length ? (bad.length === 1 ? `${bad[0][0]} is ${bad[0][1]}`
+        : `${bad.length} hosts need help`)
+    : odd.length ? list
+    : seen.length === 1 ? "The host is healthy"
+    : `All ${seen.length} hosts are healthy`);
+  say($("below"), `${seen.length} hosts, ${vms} VMs. ` + (
+    state.mode.model > 1 ? "The rules and the model decide."
+    : state.mode.model ? "The rules decide. The model estimates how slow VMs are."
+    : "The rules decide."));
+  document.title = (bad.length ? "▲ " : "") + $("title").textContent + " - vmm";
+  $("modes").hidden = $("past").hidden = false;
+  const radio = document.querySelector(`[value="${state.mode.mode}"]`);
+  if (radio) radio.checked = true;
+  notice(message || (state.mode.halted ? "No more VMs are moved, because two " +
+    "moves did not help. To go on, choose Advise and then Move VMs." : ""));
+  if (state.events.last !== lastEvent) {
+    lastEvent = state.events.last;
+    const rows = [];
+    for (let i = 1; state.events["event" + i] !== undefined; i++) {
+      const e = JSON.parse(state.events["event" + i]), li = make("li");
+      const time = make("span", "small num",
+        new Date(e.time_ms).toLocaleTimeString([], { hour12: false }));
+      time.title = new Date(e.time_ms).toLocaleString();
+      const where = [e.host, e.vm].filter(Boolean).join("/");
+      li.append(time, make("span", "", e.type),
+        make("span", "", (where ? where + ": " : "") + e.text));
+      rows.unshift(li);
+    }
+    $("events").replaceChildren(...rows);
+  }
+}
+function notice(text) {
+  say($("notice"), text);
+  $("notice").hidden = !text;
+}
+
+let timer = 0, running = false;
+async function update() {
+  if (running) return;
+  running = true;
+  clearTimeout(timer);
+  let next = 1000;
+  try { show(await ask("/api/state")); }
+  catch (e) {
+    say($("title"), "No connection");
+    document.title = "No connection - vmm";
+    if (e.status === 401) {
+      notice("This address is not valid any more. Copy the new one from the " +
+        "terminal where vmm dashboard runs.");
+      next = 0;
+    } else {
+      notice(e.status ? e.message[0].toUpperCase() + e.message.slice(1) + "."
+        : "vmm dashboard does not answer. Does it still run? What you see " +
+          "below is old.");
+      next = 2000;
+    }
+  }
+  running = false;
+  if (next) timer = setTimeout(update, next);
+}
+for (const r of document.querySelectorAll("[name=mode]"))
+  r.onchange = () => order("mode", r.value);
+update();
+</script>
+</body>
+</html>

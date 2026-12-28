@@ -30,12 +30,9 @@ void stream_be_patient(struct stream *s, int seconds)
     setsockopt(s->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
 }
 
-int stream_open(struct stream *s, int fd)
+void stream_tune(int fd)
 {
-    memset(s, 0, sizeof *s);
-    s->fd = fd;
     int one = 1;
-    stream_be_patient(s, STREAM_SILENCE_LONG);
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     /* On a bad network, Linux waits 200 ms before it sends a lost packet again,
      * although an answer takes much less than 1 ms. Newer versions of Linux
@@ -43,6 +40,13 @@ int stream_open(struct stream *s, int fd)
     int shortest_us = 5000;
     setsockopt(fd, IPPROTO_TCP, 45 /* TCP_RTO_MIN_US */, &shortest_us,
                sizeof shortest_us);
+}
+
+int stream_open(struct stream *s, int fd)
+{
+    memset(s, 0, sizeof *s);
+    s->fd = fd;
+    stream_be_patient(s, STREAM_SILENCE_LONG);
     s->data = malloc(STREAM_MOST);
     if (!s->data) {
         snprintf(s->error, sizeof s->error, "not enough memory");

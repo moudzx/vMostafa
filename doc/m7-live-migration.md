@@ -128,9 +128,8 @@ them back. First it checks that nobody else has changed the disk.
 - Each cluster has a secret key, in the folder of the controller. Without it,
   nobody can ask the controller or send a VM.
 - By default, everything listens on this computer only.
-- **Nothing is encrypted yet.** The memory of a VM and the key can be read on
-  the way. Use several computers only in a network that you trust. Encryption
-  comes with milestone 11.
+- All connections are encrypted since [milestone 11](m11-dashboard-and-security.md).
+  Before, the memory of a VM and the key could be read on the way.
 
 ## Code
 

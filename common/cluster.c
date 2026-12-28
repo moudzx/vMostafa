@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "cluster.h"
 #include "json.h"
+#include "secure.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -191,10 +192,12 @@ int cluster_ask(const struct cluster *c, const struct cluster_request *q,
     int result = -1;
     long long ok;
     int fd = cluster_connect(c->controller, ANSWER_MS);
-    if (fd >= 0 && cluster_send(fd, text, length) &&
-        cluster_read_line(fd, reply, size) &&
+    struct secure *s = fd >= 0 ? secure_new(fd, c->key, false) : NULL;
+    if (s && secure_handshake(s) == 1 && secure_write(s, text, length) &&
+        secure_read_line(s, reply, size) &&
         json_get_number(reply, "ok", &ok))
         result = ok != 0;
+    secure_free(s);
     if (fd >= 0)
         close(fd);
     free(text);

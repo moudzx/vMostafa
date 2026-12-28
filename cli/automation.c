@@ -41,6 +41,7 @@ static struct event {
 } events[MOST_EVENTS];
 static long long last_event;
 static int       event_fd = -1;
+static FILE     *record;                     /* all reports, to learn from */
 
 static long long clock_ms(clockid_t clock)
 {
@@ -255,6 +256,28 @@ static int read_limits(const char *path)
     return 0;
 }
 
+/* A model of one's own is in the folder of the controller. Without any, or if
+ * the file is damaged, the rules go on alone. */
+static void read_model(const char *folder)
+{
+    char path[PATH_MAX];
+    if (!limits.use_model) {
+        service_say("no model, because use_model is 0");
+        return;
+    }
+    snprintf(path, sizeof path, "%.4000s/forest.model", folder);
+    if (access(path, F_OK) < 0 && !find_supplied("forest.model", path)) {
+        service_say("there is no model, so nobody estimates how slow VMs are");
+        return;
+    }
+    limits.model = model_read(path);
+    if (limits.model)
+        service_say("using the model %s", path);
+    else
+        add_event("model", "", "", "the model is damaged or made for another "
+                  "version of vmm. The rules go on without it");
+}
+
 int automation_open(const char *folder, void (*decide)(const char *, ...))
 {
     char path[PATH_MAX];
@@ -274,9 +297,13 @@ int automation_open(const char *folder, void (*decide)(const char *, ...))
     event_fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     if (event_fd < 0)
         return fail(EXIT_FAILED, "cannot open %s: %s", path, strerror(errno));
+    snprintf(path, sizeof path, "%.4000s/reports.log", folder);
+    if (limits.record && !(record = fopen(path, "ae")))
+        return fail(EXIT_FAILED, "cannot open %s: %s", path, strerror(errno));
     /* If the last line is incomplete, start a new one. */
     if (lseek(event_fd, 0, SEEK_END) > 0 && write(event_fd, "\n", 1) != 1)
         return fail(EXIT_FAILED, "cannot write %s", path);
+    read_model(folder);
     return 0;
 }
 
@@ -320,6 +347,11 @@ void automation_report(FILE *f, bool *first, const char *name,
     if (!h || !measure_parse(report, &m)) {
         service_say("%s sends measurements that make no sense", name);
         return;
+    }
+    if (record) {                            /* the same text, with a head */
+        fprintf(record, "R %lld %s\n%s", clock_ms(CLOCK_REALTIME), name,
+                report);
+        fflush(record);
     }
     h->now = m;
     h->online = true;
@@ -365,6 +397,7 @@ const char *automation_mode(FILE *f, const char *mode)
     json_number(f, &first, "ok", 1);
     json_text(f, &first, "mode", mode_names[policy.mode]);
     json_number(f, &first, "halted", policy.halted);
+    json_number(f, &first, "model", limits.model ? limits.use_model : 0);
     return NULL;
 }
 
@@ -446,13 +479,17 @@ const char *automation_why(FILE *f, const char *name)
     if (m->vm_count == 0)
         return NULL;
     line(&l, "%s", "");
-    line(&l, "%-16s %6s %6s %9s %10s %9s  %s", "VM", "CPU", "WAITS", "DISK/S",
-         "REQUEST", "PACKETS/S", "STATE");
+    line(&l, "%-16s %6s %6s %9s %10s %9s %8s  %s", "VM", "CPU", "WAITS",
+         "DISK/S", "REQUEST", "PACKETS/S", "SLOWDOWN", "STATE");
     for (unsigned i = 0; i < m->vm_count; i++) {
         const struct vm_measure *v = &m->vm[i];
-        line(&l, "%-16s %5d%% %5d%% %9d %10s %9d  %s", v->name, v->run_pm / 10,
+        char slowdown[32] = "-";             /* what the model estimates */
+        if (h->vm[i].id == v->id && h->vm[i].slowdown > 0)
+            snprintf(slowdown, sizeof slowdown, "%.1fx", h->vm[i].slowdown);
+        line(&l, "%-16s %5d%% %5d%% %9d %10s %9d %8s  %s", v->name, v->run_pm / 10,
              v->wait_pm / 10, v->requests,
              v->requests ? ms(a, sizeof a, v->disk_us) : "-", v->packets,
+             slowdown,
              v->busy & COUNTERS_MOVING ? "moving"
              : v->busy & COUNTERS_PAUSED ? "paused"
              : rules_vm_is_slow(h, v->id) ? "slow" : "fine");

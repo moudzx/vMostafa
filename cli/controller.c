@@ -15,6 +15,7 @@
 #include "cluster.h"
 #include "json.h"
 #include "saved.h"
+#include "secure.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -618,10 +619,20 @@ static void on_signal(int number)
 
 struct client {
     int       fd;
+    struct secure *secure;
+    bool      known;                         /* it has the key */
     long long since_ms;
     size_t    used;
     char      line[MOST_QUESTION];
 };
+
+static void close_client(struct client *c)
+{
+    secure_free(c->secure);
+    close(c->fd);
+    c->secure = NULL;
+    c->fd = -1;
+}
 
 static void serve_line(struct client *c)
 {
@@ -634,9 +645,15 @@ static void serve_line(struct client *c)
     answer(f, c->line);
     fputs("}\n", f);
     /* If the answer gets lost, the host asks again. */
-    if (fclose(f) == 0 && send(c->fd, text, size,
-                               MSG_NOSIGNAL | MSG_DONTWAIT) < 0)
-        service_say("an answer was lost: %s", strerror(errno));
+    if (fclose(f) == 0) {
+        /* The other side waits for it, so this takes no time. If it does not,
+         * nobody else should have to wait. */
+        fcntl(c->fd, F_SETFL, 0);
+        struct timeval limit = { .tv_usec = 200000 };
+        setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+        if (!secure_write(c->secure, text, size))
+            service_say("an answer was lost");
+    }
     free(text);
 }
 
@@ -661,8 +678,7 @@ static int serve(int listen_fd)
         for (unsigned i = 0; i < MOST_CLIENTS; i++) {
             struct client *c = &clients[i];
             if (c->fd >= 0 && now_ms() - c->since_ms > 5000) {
-                close(c->fd);                /* too slow */
-                c->fd = -1;
+                close_client(c);             /* too slow */
             }
             space = space || c->fd < 0;
             fds[i] = (struct pollfd){ .fd = c->fd, .events = POLLIN };
@@ -676,9 +692,17 @@ static int serve(int listen_fd)
             struct client *c = &clients[i];
             if (c->fd < 0 || !fds[i].revents)
                 continue;
-            ssize_t n = recv(c->fd, c->line + c->used,
-                             sizeof c->line - 1 - c->used, MSG_DONTWAIT);
-            if (n < 0 && (errno == EAGAIN || errno == EINTR))
+            if (!c->known) {
+                int result = secure_handshake(c->secure);
+                if (result < 0)
+                    close_client(c);
+                if (result <= 0)
+                    continue;
+                c->known = true;
+            }
+            ssize_t n = secure_read(c->secure, c->line + c->used,
+                                    sizeof c->line - 1 - c->used);
+            if (n == -2)
                 continue;
             if (n > 0) {
                 c->used += (size_t)n;
@@ -691,14 +715,22 @@ static int serve(int listen_fd)
                     serve_line(c);
                 }
             }
-            close(c->fd);
-            c->fd = -1;
+            close_client(c);
         }
         if (fds[MOST_CLIENTS].revents) {
-            int fd = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
+            int fd = accept4(listen_fd, NULL, NULL,
+                             SOCK_CLOEXEC | SOCK_NONBLOCK);
+            struct secure *secure = fd >= 0 ? secure_new(fd, key, true) : NULL;
+            if (fd >= 0 && !secure) {
+                close(fd);
+                fd = -1;
+            }
             for (unsigned i = 0; fd >= 0 && i < MOST_CLIENTS; i++)
                 if (clients[i].fd < 0) {
                     clients[i].fd = fd;
+                    clients[i].secure = secure;
+                    clients[i].known = false;
+                    secure = NULL;
                     clients[i].used = 0;
                     clients[i].since_ms = now_ms();
                     fd = -1;
@@ -744,9 +776,6 @@ int service_listen(const char *address, char *actual, size_t size)
              address);
         return -1;
     }
-    if (strncmp(ip, "127.", 4) != 0)
-        fprintf(stderr, "vmm: warning: connections are not encrypted yet. Use "
-                        "%s only in a network that you trust\n", ip);
     inet_pton(AF_INET, ip, &at.sin_addr);
     at.sin_port = htons((uint16_t)port);
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);

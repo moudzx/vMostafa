@@ -5,6 +5,7 @@
  */
 #include "control.h"
 #include "migrate.h"
+#include "sandbox.h"
 #include "state.h"
 #include "vm.h"
 
@@ -235,6 +236,8 @@ int main(int argc, char **argv)
     struct vm vm;
     struct saved_reader reader = { .fd = -1 };
     static struct incoming incoming;
+    if (sandbox_enter() < 0)
+        return 1;
     int result = folder ? control_open(folder, saved != NULL) : 0;
     if (result == 0 && saved)
         result = state_open(saved, &reader, &ram_size);
@@ -283,6 +286,7 @@ int main(int argc, char **argv)
     if (result == 0) {
         /* Whoever started us can stop waiting now. */
         report_ready((int)ready_fd);
+        sandbox_drop_root();
         result = vcpu_run(&vm, (unsigned)timeout);
     }
     control_finish(result);

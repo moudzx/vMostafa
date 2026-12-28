@@ -72,6 +72,8 @@ struct stream {
     char     error[256];             /* what went wrong */
 };
 
+/* For the real connection, before it is encrypted. */
+void stream_tune(int fd);
 int  stream_open(struct stream *s, int fd);
 /* After how many silent seconds is the other side gone? While the VM runs, we
  * can wait: a sick host is slow, and it is the one that VMs want to leave.
