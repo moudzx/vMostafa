@@ -249,6 +249,7 @@ yet. If you want to be the first: [Several computers](doc/several-computers.md).
 |---|---|
 | [Commands](doc/commands.md) | Every command and option, the test programs, and the source code |
 | [Several computers](doc/several-computers.md) | A cluster of real hosts, step by step |
+| [Paper (PDF)](doc/paper.pdf) | The whole project in 11 pages: the idea, the design, the measurements, and a demonstration |
 | [Final report](doc/final-report.md) | What was tested, what was reached, and what is missing |
 | [How it was built](doc/milestones.md) | How each part works, in detail, with its tests and problems |
 | [Design document (PDF)](doc/design-document.pdf) | Requirements and architecture, written before the code |
