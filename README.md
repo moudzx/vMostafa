@@ -180,7 +180,7 @@ The lab simulates several hosts on your computer, so nothing real has to break.
    the VMs of a sick host move.
 3. Press **Start the lab**, and type your password. Only root can create simulated hosts.
 4. Wait. About five seconds after its disk has become slow, `lab1` is sick, and the
-   window says why. Then the VM that needs its disk leaves for another host by itself.
+   window says why. Then all its VMs leave for other hosts by themselves, while they run.
 5. Press **Make it sick** at another host, and try something else.
 6. Press **Stop the lab**. This also deletes the VMs that the form has made.
 
