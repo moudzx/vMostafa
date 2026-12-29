@@ -621,13 +621,13 @@ control them all with one command.
 ### Try it
 
 ```bash
-sudo ./vmostafa network up            # once after each start of the computer
-./vmostafa run --name web             # prints the address of the VM
-./vmostafa list
+sudo vmostafa network up            # once after each start of the computer
+vmostafa run --name web             # prints the address of the VM
+vmostafa list
 ping -c 3 10.77.0.11
-./vmostafa console web                # leave it with Ctrl-A, then D
-./vmostafa stop web
-./vmostafa delete web
+vmostafa console web                # leave it with Ctrl-A, then D
+vmostafa stop web
+vmostafa delete web
 ```
 
 ### What changed since milestone 4
@@ -850,7 +850,7 @@ systemd, Redis, Nginx and PostgreSQL. Then:
 You can use the image yourself:
 
 ```bash
-./vmostafa run --name debian --image guest/out/debian.img --mem 1G --console
+vmostafa run --name debian --image guest/out/debian.img --mem 1G --console
 ```
 
 You are logged in as root on the console, without a password. To log in over
@@ -984,21 +984,21 @@ snapshot, over the network instead of into a file.
 ### Try it
 
 ```bash
-sudo ./vmostafa network up
+sudo vmostafa network up
 truncate -s 256M web.img && /usr/sbin/mkfs.ext4 -q web.img
-./vmostafa run --name web --disk web.img
-./vmostafa console web                       # type: top    then Ctrl-A, D
-./vmostafa snapshot web web.snap --stop      # save it and turn it off
-./vmostafa list
-./vmostafa restore web.snap
-./vmostafa console web                       # top is still running
+vmostafa run --name web --disk web.img
+vmostafa console web                       # type: top    then Ctrl-A, D
+vmostafa snapshot web web.snap --stop      # save it and turn it off
+vmostafa list
+vmostafa restore web.snap
+vmostafa console web                       # top is still running
 ```
 
 To save a VM and let it go on:
 
 ```bash
-./vmostafa snapshot web later.snap                   # copies the disk too
-./vmostafa restore later.snap --name copy --no-net   # a second VM from that moment
+vmostafa snapshot web later.snap                   # copies the disk too
+vmostafa restore later.snap --name copy --no-net   # a second VM from that moment
 ```
 
 ### The two kinds of snapshots
@@ -1172,19 +1172,19 @@ and never have two copies of it running, whatever fails.
 One computer can play two hosts. Each host has its own folder for its VMs.
 
 ```bash
-sudo ./vmostafa network up
-./vmostafa controller start
-./vmostafa host start --name A
-VMM_HOME=~/hostB ./vmostafa host start --name B
+sudo vmostafa network up
+vmostafa controller start
+vmostafa host start --name A
+VMM_HOME=~/hostB vmostafa host start --name B
 
 truncate -s 256M web.img && /usr/sbin/mkfs.ext4 -q web.img
-./vmostafa run --name web --disk web.img
+vmostafa run --name web --disk web.img
 ping 10.77.0.11                       # in another terminal. Let it run
 
-./vmostafa migrate web --to B
-./vmostafa hosts
-VMM_HOME=~/hostB ./vmostafa list           # web is here now
-VMM_HOME=~/hostB ./vmostafa migrate web --to A
+vmostafa migrate web --to B
+vmostafa hosts
+VMM_HOME=~/hostB vmostafa list           # web is here now
+VMM_HOME=~/hostB vmostafa migrate web --to A
 ```
 
 Use the address that `vmostafa run` prints. The ping goes on during both moves.
@@ -1435,20 +1435,20 @@ whose sickness is known.
 ### Try it
 
 ```bash
-sudo ./vmostafa lab up
-./vmostafa lab status
+sudo vmostafa lab up
+vmostafa lab status
 
-./vmostafa lab disk web --size 256M
-./vmostafa --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
-./vmostafa lab exec switch ping -c 3 10.77.0.11       # the address of web
+vmostafa lab disk web --size 256M
+vmostafa --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
+vmostafa lab exec switch ping -c 3 10.77.0.11       # the address of web
 
-./vmostafa fault inject lab1 net-delay severe
-./vmostafa lab exec switch ping -c 3 10.77.0.11       # 50 ms slower
-./vmostafa --host lab1 migrate web --to lab2          # leave the sick host
-./vmostafa lab exec switch ping -c 3 10.77.0.11       # fast again
+vmostafa fault inject lab1 net-delay severe
+vmostafa lab exec switch ping -c 3 10.77.0.11       # 50 ms slower
+vmostafa --host lab1 migrate web --to lab2          # leave the sick host
+vmostafa lab exec switch ping -c 3 10.77.0.11       # fast again
 
-./vmostafa fault clear
-./vmostafa lab down
+vmostafa fault clear
+vmostafa lab down
 ```
 
 Only `lab up` needs `sudo`. The VMs, and everything else in the lab, run
@@ -1629,22 +1629,22 @@ This completes the plan for v0.4.
 ### Try it
 
 ```bash
-sudo ./vmostafa lab up
-./vmostafa lab disk web --size 256M
-./vmostafa --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
-./vmostafa mode auto
-./vmostafa watch                                      # leave this open
+sudo vmostafa lab up
+vmostafa lab disk web --size 256M
+vmostafa --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
+vmostafa mode auto
+vmostafa watch                                      # leave this open
 
 # in a second terminal: give the VM something to do
-./vmostafa --host lab1 console web
+vmostafa --host lab1 console web
 while true; do dd if=/dev/vda of=/dev/null bs=4k count=1 iflag=direct; sleep 0.2; done
 
 # in a third one
-./vmostafa fault inject lab1 disk-delay severe
-./vmostafa why lab1
-./vmostafa hosts                                      # web is somewhere else now
-./vmostafa fault clear
-./vmostafa clear lab1                                 # lab1 may get VMs again
+vmostafa fault inject lab1 disk-delay severe
+vmostafa why lab1
+vmostafa hosts                                      # web is somewhere else now
+vmostafa fault clear
+vmostafa clear lab1                                 # lab1 may get VMs again
 ```
 
 After some seconds, `vmostafa watch` shows something like this:
@@ -1936,7 +1936,7 @@ decide, and the model only tells you how much each VM suffers.
 ### What you see
 
 ```bash
-./vmostafa why lab1
+vmostafa why lab1
 ```
 
 The column `SLOWDOWN` says how many times slower than normal the app in this VM
@@ -2099,12 +2099,13 @@ else can listen, interfere, or break out of a VM and do much harm.
 ### The dashboard
 
 ```bash
-./vmostafa dashboard                # prints an address. Open it in a browser
+vmostafa dashboard                # prints an address. Open it in a browser
 ```
 
 ![The dashboard, with a sick host](images/dashboard.png)
 
-(With three invented hosts, from the test.)
+(A lab in a small emulated machine. So some VMs look slow on healthy hosts, too: they wait
+for its two processors.)
 
 It answers four questions: Is everything healthy? Which host is sick? Why does
 `vmostafa` think so? What is it doing about it? It is updated once per second.
@@ -2113,8 +2114,8 @@ It answers four questions: Is everything healthy? Which host is sick? Why does
   of a host (`vmostafa clear`). In v0.5, it could do nothing else. Since
   [milestone 11b](#milestone-11b-a-window-for-vmostafa), it can also manage VMs.
 - Everything works with the keyboard alone. Each state has a word and a shape,
-  not only a colour. It fits on a phone, and follows the dark mode of the
-  computer.
+  not only a colour. It fits on a phone. Since v1.1, it is always black, white and
+  purple, and does not follow the dark mode of the computer any more.
 - If only a lab is running, it shows the lab. The hosts of the lab have a
   network of their own, which no browser can reach. In v0.5, `vmostafa` opened the
   port outside, and handed it to a program inside. Now it runs outside, and
@@ -2245,14 +2246,14 @@ move them, and see a sick host.
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev     # once
 make
-./vmostafa-gui
+vmostafa-gui
 make menu                                  # once: an icon in the menu
 ```
 
-![The window, with a slow network on lab1](images/gui.png)
+![The window, with two running VMs and a snapshot](images/gui.png)
 
-(The lab with three simulated hosts. The network of `lab1` is slow, but its VMs
-do not use it, so `vmostafa` is unsure.)
+Without a lab, it shows the VMs of this computer. With one, it also shows the hosts, as in
+[milestone 11](#the-dashboard).
 
 ### What it can do
 
@@ -2440,3 +2441,7 @@ does not.
 
 In the night of 28 December 2026, all of them passed. Before the release of v1.0, the
 project got its new name, and the lab got its form in the window.
+
+After v1.0, the window got its new style and the project a logo. In the lab, the VMs that
+compute take short breaks now. Before, they always wanted more than their limit, so
+healthy hosts were shown with a "VM problem".

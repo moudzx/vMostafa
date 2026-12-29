@@ -5,34 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vMostafa</title>
 <style>
-:root {
-  color-scheme: light dark;
-  --back: #f4f5f3; --card: #ffffff; --line: #d9dcd6; --text: #1c211d;
-  --soft: #5c655e; --ok: #1f7a46; --bad: #b3261e; --warn: #8a5a00;
-  --bad-back: #fbeae8; --warn-back: #fbf2dd; --mark: #1d5fa8;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --back: #151816; --card: #1e2320; --line: #353c37; --text: #e8ebe8;
-    --soft: #a3ada6; --ok: #6cc793; --bad: #ff9a90; --warn: #e6b95c;
-    --bad-back: #3a201e; --warn-back: #352b16; --mark: #86b8ee;
-  }
+:root {                                       /* like a printed paper */
+  color-scheme: light;
+  --back: #ffffff; --card: #ffffff; --line: #c9c9cf; --text: #000000;
+  --soft: #55555e; --ok: #000000; --bad: #6a1fc9; --warn: #55555e;
+  --bad-back: #f1e8fd; --warn-back: #f2f2f4; --mark: #6a1fc9;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--back); color: var(--text);
-  font: 15px/1.5 system-ui, sans-serif; }
-main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; }
-h1 { font-size: 26px; line-height: 1.25; margin: 0; font-weight: 650;
+  font: 17px/1.45 "TeX Gyre Termes", "Liberation Serif", "Times New Roman",
+    serif; }
+button, input, select, textarea, progress { border-radius: 0; }
+main { max-width: 1400px; margin: 0 auto; padding: 24px 20px 48px; }
+h1 { font-size: 24px; line-height: 1.25; margin: 0; font-weight: 700;
   text-wrap: balance; }
-h2 { font-size: 17px; margin: 0; font-weight: 650; }
+.brand { width: 262px; height: 45px; fill: none; stroke: #000000; stroke-width: 18;
+  stroke-linecap: round; stroke-linejoin: round; }
+.brand .v { stroke: #a259ff; }
+#status { margin-top: 14px; }
+/* Nothing to say about hosts: only for screen readers. */
+#status.quiet { position: absolute; width: 1px; height: 1px; margin: 0;
+  overflow: hidden; clip-path: inset(50%); }
+h2 { font-size: 21px; margin: 0; font-weight: 700; }
 header { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end;
   justify-content: space-between; margin-bottom: 20px; }
-.small { color: var(--soft); font-size: 13px; }
+.small { color: var(--soft); font-size: 15px; }
 .num, td { font-variant-numeric: tabular-nums; }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { padding: 0; margin-bottom: 4px; }
-.modes { display: flex; border: 1px solid var(--line); border-radius: 6px;
+.modes { display: flex; border: 1px solid var(--line);
   background: var(--card); overflow: hidden; }
 .modes label { padding: 7px 14px; cursor: pointer; }
 .modes label + label { border-left: 1px solid var(--line); }
@@ -40,71 +42,71 @@ legend { padding: 0; margin-bottom: 4px; }
 .modes label:has(:checked) { background: var(--text); color: var(--back); }
 .modes label:has(:focus-visible) { outline: 3px solid var(--mark);
   outline-offset: -3px; }
-button { font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+button { font: inherit; padding: 6px 12px; cursor: pointer;
   border: 1px solid var(--soft); background: var(--card); color: var(--text); }
 button:focus-visible, .scroll:focus-visible { outline: 3px solid var(--mark);
   outline-offset: 2px; }
-.notice { padding: 10px 14px; border-radius: 6px; background: var(--warn-back);
+.notice { padding: 10px 14px; background: var(--warn-back);
   margin: 0 0 16px; }
 #hosts { display: grid; gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); }
-.host, .card { background: var(--card); border: 1px solid var(--line);
-  border-radius: 8px; padding: 16px; min-width: 0; }
-.host.bad { border-color: var(--bad); }
+.host, .card { background: var(--card); border: 1px solid var(--text); padding: 16px; min-width: 0; }
+.host.bad { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
 .head { display: flex; justify-content: space-between; gap: 12px;
   align-items: baseline; }
-.state { font-weight: 650; white-space: nowrap; }
+.state { font-weight: 700; white-space: nowrap; }
 .ok { color: var(--ok); } .bad .state { color: var(--bad); }
 .warn .state { color: var(--warn); } .fine .state { color: var(--ok); }
 .off .state { color: var(--soft); }
-.why { margin: 10px 0 0; padding: 8px 12px 8px 28px; border-radius: 6px;
+.why { margin: 10px 0 0; padding: 8px 12px 8px 28px;
   background: var(--warn-back); }
 .bad .why { background: var(--bad-back); }
 .signals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
   margin: 14px 0; }
 .signal { min-width: 0; }
-.signal b { font-weight: 600; white-space: nowrap; }
+.signal b { font-weight: 700; white-space: nowrap; }
 .signal div { display: flex; justify-content: space-between; gap: 8px; }
 svg { display: block; width: 100%; height: 28px; }
-polyline { fill: none; stroke: var(--mark); stroke-width: 1.5;
+polyline { fill: none; stroke: var(--text); stroke-width: 1.5;
   vector-effect: non-scaling-stroke; }
+.bad polyline { stroke: var(--bad); }
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
-th { font-weight: 500; color: var(--soft); font-size: 13px; text-align: right; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th { font-weight: 500; color: var(--soft); font-size: 14px; text-align: right;
+  font-style: italic; }
 td { text-align: right; } th:first-child, td:first-child { text-align: left; }
-th, td { padding: 4px 0 4px 10px; border-top: 1px solid var(--line);
+th, td { padding: 4px 0 4px 7px; border-top: 1px solid var(--line);
   white-space: nowrap; }
 th:first-child, td:first-child { padding-left: 0; }
-.slow { color: var(--bad); font-weight: 650; }
-.log { background: var(--card); border: 1px solid var(--line); margin-top: 8px;
-  border-radius: 8px; max-height: 340px; overflow: auto; padding: 4px 16px; }
+.slow { color: var(--bad); font-weight: 700; }
+.log { background: var(--card); border: 1px solid var(--text); margin-top: 8px; max-height: 340px; overflow: auto; padding: 4px 16px; }
 .log li { display: grid; grid-template-columns: 70px 84px 1fr; gap: 10px;
   padding: 6px 0; border-top: 1px solid var(--line); }
 .log li:first-child { border-top: 0; }
 .log ol { list-style: none; margin: 0; padding: 0; }
 .log span:last-child { overflow-wrap: anywhere; }
 section { margin-top: 28px; }
-button:hover { border-color: var(--text); }
+button:hover { border-color: var(--mark); color: var(--mark); }
 button:disabled { opacity: .5; cursor: default; }
 button.main { background: var(--text); color: var(--back); }
+button.main:hover { background: var(--mark); color: var(--back); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.name { border: 0; background: none; padding: 0; color: var(--mark);
-  font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-button.little { padding: 1px 8px; font-size: 13px; }
+  font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+button.little { padding: 1px 6px; font-size: 14px; }
 .top { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
 .foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
   margin-top: 12px; }
 .foot .small { flex: 1; min-width: 160px; }
 #tasks { list-style: none; margin: 0 0 16px; padding: 0; }
 #tasks li { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 14px;
-  align-items: center; background: var(--card); border: 1px solid var(--line);
-  border-radius: 6px; margin-bottom: 8px; }
+  align-items: center; background: var(--card); border: 1px solid var(--line); margin-bottom: 8px; }
 #tasks li.failed { background: var(--bad-back); border-color: var(--bad); }
 #tasks span { flex: 1; min-width: min(100%, 260px); overflow-wrap: anywhere;
   white-space: pre-line; }
 progress { width: 180px; height: 10px; accent-color: var(--mark); }
-dialog { background: var(--card); color: var(--text); border-radius: 10px;
-  border: 1px solid var(--line); padding: 20px; max-height: 92vh;
+dialog { background: var(--card); color: var(--text);
+  border: 1px solid var(--text); padding: 20px; max-height: 92vh;
   width: min(560px, calc(100vw - 24px)); }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -119,7 +121,7 @@ dialog p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .field.check { grid-template-columns: auto 1fr; justify-content: start; }
 .field input[type=text], .field input[type=number], .field select {
   font: inherit; width: 100%; min-width: 0; padding: 6px 8px; color: inherit;
-  background: var(--back); border: 1px solid var(--soft); border-radius: 6px; }
+  background: var(--back); border: 1px solid var(--soft); }
 .field :focus-visible, summary:focus-visible { outline: 3px solid var(--mark);
   outline-offset: 1px; }
 .field .foot { margin: 0; flex-wrap: nowrap; }
@@ -127,14 +129,14 @@ dl { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px;
   margin: 0; }
 dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 #console { width: min(800px, calc(100vw - 16px)); }
-#screen { background: #101412; color: #d7ddd8; border-radius: 6px;
+#screen { background: #000000; color: #ffffff;
   font: 14px/18px ui-monospace, "DejaVu Sans Mono", monospace; height: 456px;
   max-height: 62vh; overflow: auto; padding: 10px; position: relative; }
 #screen:focus-within { outline: 3px solid var(--mark); }
 #screen div div { white-space: pre; height: 18px; }
-#screen .cursor { background: #d7ddd8; color: #101412; }
+#screen .cursor { background: #ffffff; color: #000000; }
 #keys { width: 100%; height: 36px; margin-top: 8px; resize: none; padding: 6px;
-  font: 14px/20px ui-monospace, monospace; border-radius: 6px; color: inherit;
+  font: 14px/20px ui-monospace, monospace; color: inherit;
   background: var(--back); border: 1px solid var(--soft); }
 #setup { width: min(720px, calc(100vw - 24px)); }
 #setup .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
@@ -143,13 +145,13 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 #setup td:nth-child(2) { width: 84px; }
 #setup table input, #setup table select { font: inherit; width: 100%;
   padding: 4px 6px; color: inherit; background: var(--back);
-  border: 1px solid var(--soft); border-radius: 6px; }
+  border: 1px solid var(--soft); }
 #setup table :focus-visible { outline: 3px solid var(--mark); }
 #setup [aria-invalid=true] { border: 2px solid var(--bad); }
 #l-about { margin: -8px 0 14px; white-space: normal; }
 #setup table select { min-width: 150px; }
 #l-hosts { margin: 6px 0 14px; }
-#l-plan { border-radius: 6px; background: var(--back); padding: 10px 14px;
+#l-plan { background: var(--warn-back); padding: 10px 14px;
   margin-top: 6px; }
 #l-plan ul { margin: 6px 0 0; padding-left: 18px; }
 #l-plan:empty { display: none; }
@@ -171,8 +173,21 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 <main>
   <header>
     <div>
-      <h1 id="title" role="status">Connecting</h1>
-      <div class="small" id="below"></div>
+      <svg class="brand" viewBox="28 76 604 104" role="img" aria-label="vMostafa">
+        <path class="v" d="M40 88L75 168L110 88"/>
+        <path d="M110 168V88L163 144L216 88V168"/>
+        <circle cx="275" cy="141" r="27"/>
+        <path d="M364 123C360 117 354 114 346 114C335 114 328 119 328 127C328 136
+          335 138 346 141C358 144 366 146 366 155C366 163 358 168 346 168C337 168
+          330 165 326 159"/>
+        <path d="M400 92V150C400 162 406 168 418 168M384 114H418"/>
+        <circle cx="467" cy="141" r="27"/><path d="M494 114V168"/>
+        <path d="M534 168V108C534 95 541 88 554 88M518 114H552"/>
+        <circle cx="592" cy="141" r="27"/><path d="M619 114V168"/></svg>
+      <div id="status">
+        <h1 id="title" role="status">Connecting</h1>
+        <div class="small" id="below"></div>
+      </div>
     </div>
     <div class="top">
     <fieldset id="modes" hidden>
@@ -697,6 +712,7 @@ function show(state) {
   showSnapshots();
   const own_vms = state.here || [];
   $("new").hidden = false;
+  $("status").classList.toggle("quiet", state.kind === "alone");
   // While one of them works, neither is possible.
   const busy = state.jobs.some(j => j.running && j.op.startsWith("lab-"));
   $("lab-up").hidden = state.kind !== "alone";
@@ -1208,7 +1224,7 @@ $("vm-cpu-go").onclick = () =>
 
 // A small terminal of 80 x 24, as the VM expects it. What comes out of the VM
 // becomes text in boxes, and never HTML.
-const COLORS = ["#4a524c", "#ff8a80", "#7fd39b", "#e6c15c", "#86b8ee", "#d9a0e6",
+const COLORS = ["#4a524c", "#ff8a80", "#7fd39b", "#e6c15c", "#86b8ee", "#a96bff",
   "#7fd6d6", "#d7ddd8"];
 class Terminal {
   constructor(reply) {
@@ -1353,7 +1369,7 @@ class Terminal {
       if (v === 49) t.back = "";
       if (v === 38 || v === 48) i += p[i + 1] === 5 ? 2 : 4;   // too many colours
     }
-    const t = this.style, front = t.front || "#d7ddd8", back = t.back || "#101412";
+    const t = this.style, front = t.front || "#ffffff", back = t.back || "#000000";
     this.css = Object.values(t).some(Boolean) ? [t.turned ? back : t.front || "",
       t.turned ? front : t.back || "", t.bold ? "700" : ""].join("|") : "";
   }
@@ -1500,6 +1516,7 @@ async function update(now) {
   let next = 1000;
   try { show(await ask("/api/state")); }
   catch (e) {
+    $("status").classList.remove("quiet");
     say($("title"), "No connection");
     document.title = "No connection - vMostafa";
     if (e.status === 401) {

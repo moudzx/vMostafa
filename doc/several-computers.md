@@ -19,10 +19,9 @@ afford to lose, and please [tell us](https://github.com/moudzx/vMostafa/issues) 
 
 ## 1. Install the same version everywhere
 
-Follow the [installation](../README.md#installation) on each computer. Then:
+Follow the [installation](../README.md#install) on each computer. Then:
 
 ```bash
-sudo make install
 sudo vmostafa network up
 ```
 

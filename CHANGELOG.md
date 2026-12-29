@@ -1,5 +1,26 @@
 # Changes
 
+## v1.1: a new style (30 December 2026)
+
+**New**
+
+- The window is black, white and purple now, with the font of a printed paper and the
+  logo at the top. It does not follow the dark mode of the desktop any more.
+- The supplied Linux greets with the name of its VM, and says how to leave the console.
+- A short [README](README.md), a [tutorial](doc/tutorial.md) of its own, and new
+  pictures.
+
+**Changed**
+
+- In the lab, the VMs that compute take short breaks now, and have no CPU limit. Before,
+  they always wanted more than their limit, so healthy hosts were shown with a
+  "VM problem".
+
+## v1.0.1: logo and paper (29 December 2026)
+
+- A logo, and the [paper](doc/paper.pdf) about the project
+- The tutorial says now that all VMs leave a sick host, not only the one that suffers.
+
 ## v1.0: a window, and the final tests (29 December 2026)
 
 Three hours of long tests found no failure. What was reached and what was not is in
@@ -26,7 +47,7 @@ the [final report](doc/final-report.md).
 - `vmostafa dashboard` shows the same page. It also works without a cluster now, with
   the VMs of this computer. `--port 0` takes any free port.
 - `vmostafa migrate --progress` shows how far a move is, also without a terminal.
-- New documentation: an overview with a [tutorial](README.md#tutorial), all
+- New documentation: an overview with a [tutorial](doc/tutorial.md), all
   [commands](doc/commands.md), a guide for [several computers](doc/several-computers.md),
   and one file with [all milestones](doc/milestones.md).
 - `tests/overnight.sh` plans all long tests for a number of hours, and

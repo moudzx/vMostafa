@@ -38,10 +38,12 @@
 #define WORK_DISK_NAME DEMO "work"
 
 /* The VMs all start the normal guest. Their work is in one small disk that
- * they share, read-only. The CPU limit keeps this computer usable. */
+ * they share, read-only. They pause again and again, so that this computer
+ * stays usable. A CPU limit would do that, too, but a VM that always wants more
+ * than its limit is a "VM problem", on hosts that should look healthy. */
 struct work {
     const char *name, *script, *text;
-    unsigned    memory_mb, cpu;
+    unsigned    memory_mb, cpu;              /* cpu: about what it uses, in % */
     bool        network;
 };
 static const struct work works[LAB_WORKS] = {
@@ -58,7 +60,16 @@ static const struct work works[LAB_WORKS] = {
         "2>/dev/null\n"
         "    sleep 0.1\n"
         "done\n", 128, 100, true },
-    [WORK_CPU] = { "cpu", "cpu.sh", "while :; do :; done\n", 128, 50, false },
+    /* Busy for 90 of 200 ms. The 1 in front is needed in the first second: the
+     * shell takes 097 for an octal number, and stops. */
+    [WORK_CPU] = { "cpu", "cpu.sh",
+        "now() { read n x </proc/uptime; n=1${n%.*}${n#*.}; }\n"
+        "while :; do\n"
+        "    now\n"
+        "    end=$((n + 9))\n"
+        "    while [ $n -lt $end ]; do now; done\n"
+        "    sleep 0.11\n"
+        "done\n", 128, 50, false },
     /* Memory that is used all the time, so Linux cannot take it quietly. */
     [WORK_MEMORY] = { "memory", "memory.sh",
         "mkdir -p /data\n"
@@ -755,7 +766,7 @@ static int start_demo_vm(const struct lab_setup *s, unsigned host,
 {
     static unsigned next = 1;
     const struct work *w = work_of(s, number);
-    char place[16], name[NAME_MAX_LENGTH + 1], memory[16], cpu[16];
+    char place[16], name[NAME_MAX_LENGTH + 1], memory[16];
     char disk[PATH_MAX], command[64];
     bool taken = true;
     unsigned n = 0;
@@ -770,10 +781,9 @@ static int start_demo_vm(const struct lab_setup *s, unsigned host,
     }
     snprintf(place, sizeof place, "lab%u", host + 1);
     snprintf(memory, sizeof memory, "%uM", w->memory_mb);
-    snprintf(cpu, sizeof cpu, "%u", w->cpu);
     const char *words[20] = { "--host", place, "run", "--name", name, "--mem",
-                              memory, "--cpu", cpu };
-    n = 9;
+                              memory };
+    n = 7;
     if (!w->network)
         words[n++] = "--no-net";
     if (w->script) {

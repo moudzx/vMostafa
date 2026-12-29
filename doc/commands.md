@@ -1,10 +1,10 @@
 # Commands
 
 Everything that vMostafa can do at the terminal. For a first try, see the
-[tutorial](../README.md#tutorial).
+[tutorial](tutorial.md).
 
-After `sudo make install`, write `vmostafa` in every folder. Without it, write
-`./vmostafa` in the folder of the project.
+`sudo make install` makes these commands work in every folder. Repeat it after each new
+`make`. Without it, write `./vmostafa` in the folder of the project.
 
 - [Virtual machines](#virtual-machines)
 - [Hosts and moves](#hosts-and-moves)
@@ -22,7 +22,7 @@ After `sudo make install`, write `vmostafa` in every folder. Without it, write
 |---|---|
 | `vmostafa run --name NAME [OPTIONS]` | Create a VM and start it |
 | `vmostafa start NAME` | Start a VM that has stopped |
-| `vmostafa list [--json]` | Show all VMs |
+| `vmostafa list [--json]` | Show all VMs. `CPU` is the limit of a VM, not what it uses. |
 | `vmostafa show NAME [--json]` | Show one VM in detail |
 | `vmostafa console NAME` | Open its text console. Leave it with Ctrl-A, then D |
 | `vmostafa log NAME` | Print what it wrote to its console |
@@ -160,7 +160,7 @@ because it would not be safe.
 alone, in your terminal.
 
 ```bash
-./vmostafa-run --kernel build/testos.bin --mem 64M --cmd "counter 10 500"
+vmostafa-run --kernel build/testos.bin --mem 64M --cmd "counter 10 500"
 ```
 
 | Option | Meaning |
@@ -180,7 +180,7 @@ Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
 **Linux** starts in the same way:
 
 ```bash
-./vmostafa-run --kernel guest/out/bzImage --initrd guest/out/initramfs.cpio.gz \
+vmostafa-run --kernel guest/out/bzImage --initrd guest/out/initramfs.cpio.gz \
           --mem 256M --cmd quiet --disk disk.img
 ```
 
@@ -221,7 +221,7 @@ The disk programs need `--disk`, and **overwrite what is on it**.
 Without `--kernel`, `vmostafa-run` runs four tiny 16-bit programs: `hello`, `invalid`,
 `outside` and `hang`.
 
-`./vmostafa-run --kernel build/testos.bin --cmd selftest` ends like this:
+`vmostafa-run --kernel build/testos.bin --cmd selftest` ends like this:
 
 ```text
   [ ok ] bad addresses are refused
