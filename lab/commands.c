@@ -348,35 +348,14 @@ static int lab_disk(int argc, char **argv)
     if (size) {
         /* A new, empty image, with a file system so that Linux can use it. */
         static struct lab_options lab;
-        char *end;
-        unsigned long long value = strtoull(size, &end, 10);
-        value <<= *end == 'G' ? 30 : 20;
-        if (*size < '1' || *size > '9' || value > 1ull << 44 ||
-            (strcmp(end, "M") != 0 && strcmp(end, "G") != 0))
-            return fail(EXIT_USAGE, "--size needs a size such as 512M or 2G");
         if (read_owner(&lab))
             return EXIT_FAILED;
         snprintf(path, sizeof path, "%.3900s/%s.img", lab.folder,
                  argv[optind]);
-        int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (fd < 0)
-            return fail(errno == EEXIST ? EXIT_REFUSED : EXIT_FAILED,
-                        "cannot create %s: %s", path, strerror(errno));
+        int result = make_disk(path, size);
+        if (result)
+            return result;
         created = true;
-        bool ok = ftruncate(fd, (off_t)value) == 0;
-        close(fd);
-        fflush(NULL);
-        pid_t child = ok ? fork() : -1;
-        if (child == 0) {
-            setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
-            execlp("mkfs.ext4", "mkfs.ext4", "-q", "-F", path, (char *)NULL);
-            _exit(127);
-        }
-        int status = 1;
-        if (child < 0 || waitpid(child, &status, 0) < 0 || status != 0) {
-            unlink(path);
-            return fail(EXIT_FAILED, "cannot make a file system in %s", path);
-        }
         image = path;
     }
     int fd = realpath(image, real) ? open(real, O_RDWR | O_CLOEXEC) : -1;
@@ -423,6 +402,15 @@ int command_lab(int argc, char **argv)
 bool lab_is_running(void)
 {
     return access(LAB_SOCKET, R_OK | W_OK) == 0;
+}
+
+int lab_disk_path(const char *name, char path[PATH_MAX], char file[PATH_MAX])
+{
+    static struct lab_options lab;
+    int result = read_owner(&lab);
+    snprintf(path, PATH_MAX, "%.3900s/disks/%s", lab.folder, name);
+    snprintf(file, PATH_MAX, "%.3900s/%s.img", lab.folder, name);
+    return result;
 }
 
 int command_in_lab(int argc, char **argv)

@@ -1,5 +1,32 @@
 # Changes
 
+## v1.0: a window, and the final tests (29 December 2026)
+
+Three hours of long tests found no failure. What was reached and what was not is in
+the [final report](doc/final-report.md).
+
+**New**
+
+- `vmm-gui`: a program with its own window. It creates, starts, stops, pauses,
+  moves and deletes VMs, and shows their consoles and snapshots. In the lab, it
+  makes hosts sick and heals them. It is optional and needs
+  `libwebkit2gtk-4.1-dev`. `make menu` puts an icon into the menu. See
+  [milestone 11b](doc/m11b-gui.md).
+- `vmm dashboard` shows the same page. It also works without a cluster now, with
+  the VMs of this computer. `--port 0` takes any free port.
+- `vmm migrate --progress` shows how far a move is, also without a terminal.
+- A [guide](doc/getting-started.md) from the download to a VM that leaves a sick
+  host by itself.
+- `tests/overnight.sh` plans all long tests for a number of hours, and
+  `tests/upgrade.sh` continues snapshots of older versions.
+
+**Changed**
+
+- Whoever has the token of the dashboard can now stop and delete VMs. Before, it
+  could only change the mode and clear a mark.
+- In the lab, the dashboard does not run inside `lab1` any more. So a sick
+  `lab1` does not make it slow.
+
 ## v0.5: a model, a dashboard, encryption (28 December 2026)
 
 **New**

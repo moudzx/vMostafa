@@ -1,31 +1,35 @@
 # vmm
 
-A small hypervisor for Linux, written in C on top of KVM.
-
-The long-term goal is a hypervisor that notices when its host machine is
-**sick but not dead**, such as one with a failing disk, and moves its virtual
+A small hypervisor for Linux, written in C on top of KVM. It notices when a host
+is **sick but not dead**, such as one with a failing disk, and moves its virtual
 machines to a healthy host while they keep running.
 
-**Status:** v0.5, milestone 11 of 12. It runs several VMs in the background,
-with disks and a network. They run complete systems such as Debian, or a small
-64-bit OS written from scratch to test the hypervisor. It can save them to a
-file, move them to another host while they run, and do that by itself when a
-host is sick. All of this was only tested between simulated hosts on one
-computer. So it is not ready for real servers. See [what is new](CHANGELOG.md).
+![The window: lab1 has a slow network](doc/images/gui.png)
 
-![The dashboard, with a sick host](doc/images/dashboard.png)
+- **Runs real systems:** Linux, a complete Debian, or a small 64-bit OS written
+  from scratch. As fast as QEMU for disk and network, with 6 MB of extra memory
+  per VM instead of about 40.
+- **Moves running VMs** between hosts, without an answer for about 0.12 seconds.
+  Whatever fails on the way, a VM never runs twice.
+- **Finds sick hosts** by comparing them with each other, says why, and can move
+  the VMs away by itself. Half of all severe faults were recognised within 5.3
+  seconds.
+- **Has a lab:** three simulated hosts on one computer, which you can make sick
+  on purpose.
+- **Commands, a window, or a web page.** Connections between hosts are encrypted.
 
-![A web page, served from inside a VM](doc/images/website.png)
+**New here?** Follow the [getting-started guide](doc/getting-started.md).
 
-On a laptop, its disk reaches 84% to 100% of QEMU's speed, and each VM needs
-4.2 MB of extra memory instead of more than 40. How this was measured is in
-[the release tests](doc/v0.2-release-tests.md).
+**Status:** v1.0. All this was only tested between simulated hosts on one laptop,
+so it is made for learning and experiments, not for real servers. The
+[final report](doc/final-report.md) says what was reached, and what was not.
 
 ## Requirements
 
 - An x86-64 Linux machine with VT-x (Intel) or AMD-V (AMD)
 - GCC, binutils, make and OpenSSL (`sudo apt install libssl-dev`)
 - Access to `/dev/kvm`
+- Only for the window: `sudo apt install libwebkit2gtk-4.1-dev`
 
 ```bash
 lscpu | grep -i virtualization    # should show VT-x or AMD-V
@@ -67,6 +71,18 @@ the first lines of `guest/build.sh`.
 selftest: 20 passed, 0 failed
 ```
 
+## The window
+
+![The dashboard in a browser, with a sick host](doc/images/dashboard.png)
+
+```bash
+./vmm-gui           # create, use, move and delete VMs
+make menu           # once: an icon in the menu, for you only
+```
+
+It can do most of what the commands below can. If a lab is running, it can also
+make its hosts sick. More in [milestone 11b](doc/m11b-gui.md).
+
 ## Virtual machines
 
 ```bash
@@ -97,7 +113,7 @@ sudo ./vmm network up            # once after each start of the computer
 | `vmm controller start`, `stop` or `status` | The service that remembers where each VM is |
 | `vmm mode off`, `advise` or `auto` | What to do about sick hosts |
 | `vmm watch`, `vmm why HOST` | Follow what happens, and why |
-| `vmm dashboard` | The same in a web browser |
+| `vmm dashboard` | The page of `vmm-gui`, for a web browser |
 | `vmm clear HOST` | A host that was sick may get VMs again |
 | `vmm limit NAME PERCENT` | Change the CPU limit of a running VM |
 | `vmm lab ...`, `vmm fault ...` | Simulated hosts that can be made sick. See below. |
@@ -261,6 +277,8 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 
 ## Documentation
 
+- **[Getting started](doc/getting-started.md)**
+- **[Final report](doc/final-report.md)**: every goal, reached or not
 - [Milestone 1: First breath](doc/m1-first-breath.md). It describes the
   version tagged `m1`, when all the code was in one file.
 - [Milestone 2: Custom OS](doc/m2-custom-os.md). It describes the version
@@ -277,13 +295,12 @@ Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
 - [Milestone 9: Rules and automatic moves](doc/m9-rules.md)
 - [Milestone 10: How slow is a VM?](doc/m10-model.md)
 - [Milestone 11: Dashboard and security](doc/m11-dashboard-and-security.md)
+- [Milestone 11b: A window for vmm](doc/m11b-gui.md)
 - [Release tests for v0.2](doc/v0.2-release-tests.md)
 - [All milestones](doc/milestones.md)
 - [Design document (PDF)](doc/design-document.pdf): requirements,
-  architecture, migration protocol and test plan. It describes the planned
-  system, and most of it is not built yet.
-
-The screenshots were taken in an emulated test machine.
+  architecture, migration protocol and test plan. It was written before the
+  code. The final report says what became different.
 
 ## Files
 
@@ -310,6 +327,8 @@ The screenshots were taken in an emulated test machine.
 | `core/sandbox.c` | What a VM process may do, and what not |
 | `common/secure.c` | Encrypted connections between hosts |
 | `cli/dashboard.c`, `cli/dashboard.html` | The dashboard |
+| `cli/jobs.c` | Runs commands for the dashboard |
+| `gui/` | The window, and its icon |
 | `core/control.c` | Commands for a VM in the background |
 | `core/uring.c` | Fast file access through `io_uring` |
 | `core/vcpu.c` | The main loop: handles every VM exit |
@@ -331,3 +350,8 @@ The screenshots were taken in an emulated test machine.
 | `guest/debian.sh` | Builds a disk image with Debian or Ubuntu |
 | `guest/build.sh` | Builds that kernel and its tiny root system |
 | `tests/` | One test script for each milestone, and the release tests |
+
+## Licence
+
+[Apache 2.0](LICENSE). The Linux kernel and the programs that run inside a VM
+have licences of their own.

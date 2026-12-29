@@ -2,7 +2,7 @@ CC      ?= gcc
 OBJCOPY ?= objcopy
 CFLAGS  ?= -O2 -g
 
-HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore -Icli -Idetect
+HOST_FLAGS  := -std=gnu11 -Wall -Wextra -Wshadow -Iinclude -Icommon -Icore -Icli -Idetect -Ilab
 GUEST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wshadow -Iinclude \
                -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
                -mgeneral-regs-only -fcf-protection=none \
@@ -20,8 +20,20 @@ TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
                 testos/nettest.c testos/abuse.c testos/selftest.c \
                 testos/main.c)
 
-.PHONY: all run linux guest test test-lab fuzz debian test-apps compare soak model-data install uninstall clean
-all: vmm-run vmm build/testos.bin
+.PHONY: all menu run linux guest test test-lab fuzz debian test-apps compare soak model-data install uninstall clean
+
+# The window is optional, because it needs a package that not everybody has.
+GUI_PACKAGES := gtk+-3.0 webkit2gtk-4.1
+GUI := $(shell pkg-config --exists $(GUI_PACKAGES) 2>/dev/null && echo vmm-gui)
+all: vmm-run vmm build/testos.bin $(GUI)
+ifeq ($(GUI),)
+	@echo "There is no window (vmm-gui). For it: sudo apt install libwebkit2gtk-4.1-dev"
+endif
+
+vmm-gui: gui/vmm-gui.c
+	$(CC) -std=gnu11 -Wall -Wextra -Wshadow $(CFLAGS) \
+	      $$(pkg-config --cflags $(GUI_PACKAGES)) -o $@ $< $(LDFLAGS) \
+	      $$(pkg-config --libs $(GUI_PACKAGES))
 
 vmm-run: $(CORE_SRC) $(HEADERS)
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS) -lssl -lcrypto
@@ -80,6 +92,7 @@ test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
 	bash tests/m9-rules.sh
 	bash tests/m10.sh
 	bash tests/m11.sh
+	bash tests/m11b.sh
 
 # A small program that runs in the VM and on the host, to test the network.
 build/netcheck: tests/netcheck.c | build
@@ -172,6 +185,8 @@ fuzz: all build/vmm-run-checked build/vmm-checked build/damage
 
 # Afterwards, "vmm" works in every folder. Needs sudo for /usr/local.
 PREFIX ?= /usr/local
+SHARE  := $(PREFIX)/share
+ICONS  := $(SHARE)/icons/hicolor/scalable/apps
 install:
 	@test -x vmm && test -x vmm-run && test -f guest/out/bzImage || \
 		{ echo "run 'make' and 'make guest' first"; exit 1; }
@@ -180,9 +195,25 @@ install:
 	install -m 644 guest/out/bzImage guest/out/initramfs.cpio.gz ml/forest.model \
 		$(DESTDIR)$(PREFIX)/lib/vmm
 
+	@test ! -x vmm-gui || { set -e; \
+		install -d $(DESTDIR)$(SHARE)/applications $(DESTDIR)$(ICONS); \
+		install -m 755 vmm-gui $(DESTDIR)$(PREFIX)/bin; \
+		install -m 644 gui/vmm.desktop $(DESTDIR)$(SHARE)/applications; \
+		install -m 644 gui/vmm.svg $(DESTDIR)$(ICONS); }
+
+# An icon in the menu of this user, for vmm-gui in this folder. No sudo needed.
+MENU := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
+menu: vmm vmm-gui
+	install -d "$(MENU)/applications" "$(MENU)/icons/hicolor/scalable/apps"
+	install -m 644 gui/vmm.svg "$(MENU)/icons/hicolor/scalable/apps"
+	sed 's|^Exec=.*|Exec="$(CURDIR)/vmm-gui"|' gui/vmm.desktop \
+		> "$(MENU)/applications/vmm.desktop"
+
 uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/vmm-gui \
+		$(DESTDIR)$(SHARE)/applications/vmm.desktop $(DESTDIR)$(ICONS)/vmm.svg
 	rm -f $(DESTDIR)$(PREFIX)/bin/vmm $(DESTDIR)$(PREFIX)/bin/vmm-run
 	rm -rf $(DESTDIR)$(PREFIX)/lib/vmm
 
 clean:
-	rm -rf vmm-run vmm build
+	rm -rf vmm-run vmm vmm-gui build

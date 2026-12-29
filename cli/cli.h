@@ -103,6 +103,9 @@ int  command_log(int argc, char **argv);
 int  command_limit(int argc, char **argv);
 
 int  start_vm(const struct vm_config *config, const struct restore *restore);
+void own_folder(char path[PATH_MAX]);    /* where this program is */
+/* A new, empty image with a file system. "size" is a text such as 512M. */
+int  make_disk(const char *path, const char *size);
 
 /* daemon.c: services in the background */
 int  daemon_lock(const char *path);
@@ -184,6 +187,9 @@ int  command_fault(int argc, char **argv);
 /* Run a program inside a host of the lab. "vmm" is this program. */
 int  lab_run(const char *host, int argc, char **argv);
 bool lab_is_running(void);
+/* Where hosts of the lab see a disk, and the file that is behind it if it was
+ * made with --size. */
+int  lab_disk_path(const char *name, char path[PATH_MAX], char file[PATH_MAX]);
 /* Without a cluster of our own, commands about hosts mean those of the lab. */
 int  command_in_lab(int argc, char **argv);
 

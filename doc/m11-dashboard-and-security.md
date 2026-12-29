@@ -17,14 +17,15 @@ It answers four questions: Is everything healthy? Which host is sick? Why does
 `vmm` think so? What is it doing about it? It is updated once per second.
 
 - It can change what happens to sick hosts (`vmm mode`) and take away the mark
-  of a host (`vmm clear`). It can do nothing else. In particular, it cannot
-  stop or delete a VM.
+  of a host (`vmm clear`). In v0.5, it could do nothing else. Since
+  [milestone 11b](m11b-gui.md), it can also manage VMs.
 - Everything works with the keyboard alone. Each state has a word and a shape,
   not only a colour. It fits on a phone, and follows the dark mode of the
   computer.
 - If only a lab is running, it shows the lab. The hosts of the lab have a
-  network of their own, which no browser can reach. So `vmm` opens the port
-  outside, and hands it to a program inside.
+  network of their own, which no browser can reach. In v0.5, `vmm` opened the
+  port outside, and handed it to a program inside. Now it runs outside, and
+  only its questions run inside.
 
 From another computer, use SSH:
 

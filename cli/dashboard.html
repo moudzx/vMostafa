@@ -19,6 +19,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--back); color: var(--text);
   font: 15px/1.5 system-ui, sans-serif; }
 main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; }
@@ -47,7 +48,7 @@ button:focus-visible, .scroll:focus-visible { outline: 3px solid var(--mark);
   margin: 0 0 16px; }
 #hosts { display: grid; gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); }
-.host { background: var(--card); border: 1px solid var(--line);
+.host, .card { background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; padding: 16px; min-width: 0; }
 .host.bad { border-color: var(--bad); }
 .head { display: flex; justify-content: space-between; gap: 12px;
@@ -83,6 +84,63 @@ th:first-child, td:first-child { padding-left: 0; }
 .log ol { list-style: none; margin: 0; padding: 0; }
 .log span:last-child { overflow-wrap: anywhere; }
 section { margin-top: 28px; }
+button:hover { border-color: var(--text); }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--text); color: var(--back); }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button.name { border: 0; background: none; padding: 0; color: var(--mark);
+  font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+button.little { padding: 1px 8px; font-size: 13px; }
+.top { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+.foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+  margin-top: 12px; }
+.foot .small { flex: 1; min-width: 160px; }
+#tasks { list-style: none; margin: 0 0 16px; padding: 0; }
+#tasks li { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 14px;
+  align-items: center; background: var(--card); border: 1px solid var(--line);
+  border-radius: 6px; margin-bottom: 8px; }
+#tasks li.failed { background: var(--bad-back); border-color: var(--bad); }
+#tasks span { flex: 1; min-width: min(100%, 260px); overflow-wrap: anywhere;
+  white-space: pre-line; }
+progress { width: 180px; height: 10px; accent-color: var(--mark); }
+dialog { background: var(--card); color: var(--text); border-radius: 10px;
+  border: 1px solid var(--line); padding: 20px; max-height: 92vh;
+  width: min(560px, calc(100vw - 24px)); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
+dialog .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+dialog .right { justify-content: flex-end; }
+dialog hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+dialog .error { color: var(--bad); margin: 14px 0 0; white-space: pre-line;
+  overflow-wrap: anywhere; }
+dialog p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.field { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px;
+  align-items: center; margin-bottom: 10px; }
+.field.check { grid-template-columns: auto 1fr; justify-content: start; }
+.field input[type=text], .field input[type=number], .field select {
+  font: inherit; width: 100%; min-width: 0; padding: 6px 8px; color: inherit;
+  background: var(--back); border: 1px solid var(--soft); border-radius: 6px; }
+.field :focus-visible, summary:focus-visible { outline: 3px solid var(--mark);
+  outline-offset: 1px; }
+.field .foot { margin: 0; flex-wrap: nowrap; }
+dl { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px;
+  margin: 0; }
+dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
+#console { width: min(800px, calc(100vw - 16px)); }
+#screen { background: #101412; color: #d7ddd8; border-radius: 6px;
+  font: 14px/18px ui-monospace, "DejaVu Sans Mono", monospace; height: 456px;
+  max-height: 62vh; overflow: auto; padding: 10px; position: relative; }
+#screen:focus-within { outline: 3px solid var(--mark); }
+#screen div div { white-space: pre; height: 18px; }
+#screen .cursor { background: #d7ddd8; color: #101412; }
+#keys { width: 100%; height: 36px; margin-top: 8px; resize: none; padding: 6px;
+  font: 14px/20px ui-monospace, monospace; border-radius: 6px; color: inherit;
+  background: var(--back); border: 1px solid var(--soft); }
+@media (max-width: 520px) {
+  .field, dl { grid-template-columns: 1fr; }
+  .field.check { grid-template-columns: auto 1fr; }
+  #screen { font-size: 11px; }
+}
 @media (max-width: 520px) {
   .log li { grid-template-columns: 64px 1fr; }
   .log span:last-child { grid-column: 1 / -1; }
@@ -96,6 +154,7 @@ section { margin-top: 28px; }
       <h1 id="title" role="status">Connecting</h1>
       <div class="small" id="below"></div>
     </div>
+    <div class="top">
     <fieldset id="modes" hidden>
       <legend class="small">What to do about sick hosts</legend>
       <div class="modes">
@@ -104,14 +163,138 @@ section { margin-top: 28px; }
         <label><input type="radio" name="mode" value="auto"> Move VMs</label>
       </div>
     </fieldset>
+    <button id="new" class="main" hidden>New VM</button>
+    </div>
   </header>
   <p class="notice" id="notice" role="alert" hidden></p>
+  <ul id="tasks" aria-live="polite" aria-label="What is going on"></ul>
   <div id="hosts"></div>
+  <section id="saved" hidden>
+    <h2>Snapshots</h2>
+    <div class="card scroll" tabindex="0" aria-label="Snapshots">
+      <table><thead><tr><th scope="col">Name</th><th scope="col">Saved</th>
+        <th scope="col">Size</th><th></th></tr></thead>
+        <tbody id="snapshots"></tbody></table>
+    </div>
+  </section>
   <section id="past" hidden>
     <h2>What happened</h2>
     <div class="log scroll" tabindex="0" aria-label="Events"><ol id="events"></ol></div>
   </section>
 </main>
+
+<dialog id="vm" aria-labelledby="vm-name">
+  <h2 id="vm-name"></h2>
+  <dl id="vm-facts"></dl>
+  <div class="buttons" id="vm-buttons"></div>
+  <hr>
+  <div class="field" id="vm-snap-row"><label for="vm-snap">Snapshot</label>
+    <div class="foot"><input type="text" id="vm-snap" maxlength="32"
+      size="16"><button id="vm-snap-go">Save</button></div></div>
+  <div class="field" id="vm-move-row"><label for="vm-move">Move to</label>
+    <div class="foot"><select id="vm-move"></select>
+      <button id="vm-move-go">Move</button></div></div>
+  <div class="field"><label for="vm-cpu">CPU limit in %</label>
+    <div class="foot"><input type="number" id="vm-cpu" min="1" max="100">
+      <button id="vm-cpu-go">Set</button></div></div>
+  <p class="error" id="vm-error" role="alert"></p>
+  <div class="buttons right"><button id="vm-close">Close</button></div>
+</dialog>
+
+<dialog id="create" aria-labelledby="create-title">
+  <h2 id="create-title">New VM</h2>
+  <div class="field"><label for="c-name">Name</label>
+    <input type="text" id="c-name" maxlength="32" autocomplete="off"
+      spellcheck="false"></div>
+  <div class="field" id="c-where-row"><label for="c-where">Where</label>
+    <select id="c-where"></select></div>
+  <div class="field"><label for="c-memory">Memory</label>
+    <select id="c-memory"><option value="128M">128 MB</option>
+      <option value="256M" selected>256 MB</option>
+      <option value="512M">512 MB</option><option value="1G">1 GB</option>
+      <option value="2G">2 GB</option></select></div>
+  <div class="field"><label for="c-cpu">CPU limit in %</label>
+    <input type="number" id="c-cpu" min="1" max="100" value="100"></div>
+  <div class="field"><label for="c-disk">Disk</label>
+    <select id="c-disk"><option value="none">None</option>
+      <option value="new">A new, empty one</option>
+      <option value="old">One that exists</option></select></div>
+  <div class="field" id="c-size-row"><label for="c-size">Its size</label>
+    <select id="c-size"><option value="256M">256 MB</option>
+      <option value="1G" selected>1 GB</option><option value="4G">4 GB</option>
+      <option value="16G">16 GB</option></select></div>
+  <div class="field" id="c-image-row"><label for="c-image">Image file</label>
+    <input type="text" id="c-image" list="images" spellcheck="false"
+      placeholder="/home/…/debian.img"><datalist id="images"></datalist></div>
+  <div class="field" id="c-old-row"><label for="c-old">Its name</label>
+    <select id="c-old"></select></div>
+  <div class="field check" id="c-boot-row"><input type="checkbox" id="c-boot"
+    checked><label for="c-boot">Linux starts from this image</label></div>
+  <div class="field check"><input type="checkbox" id="c-net" checked>
+    <label for="c-net">With a network card</label></div>
+  <p class="small" id="c-hint"></p>
+  <p class="error" role="alert"></p>
+  <div class="buttons right"><button class="cancel">Cancel</button>
+    <button class="main go">Create and start</button></div>
+</dialog>
+
+<dialog id="restore" aria-labelledby="r-title">
+  <h2 id="r-title"></h2>
+  <div class="field"><label for="r-name">Name of the VM</label>
+    <input type="text" id="r-name" maxlength="32" autocomplete="off"
+      spellcheck="false"></div>
+  <div class="field" id="r-where-row"><label for="r-where">Where</label>
+    <select id="r-where"></select></div>
+  <div class="field check"><input type="checkbox" id="r-net" checked>
+    <label for="r-net">Connect it to the network</label></div>
+  <p class="small">It continues where it was saved, with a copy of its disks.
+    If the first VM still exists, choose another name, and no network.</p>
+  <p class="error" role="alert"></p>
+  <div class="buttons right"><button class="cancel">Cancel</button>
+    <button class="main go">Continue it</button></div>
+</dialog>
+
+<dialog id="fault" aria-labelledby="f-title">
+  <h2 id="f-title"></h2>
+  <div class="field"><label for="f-kind">What is wrong</label>
+    <select id="f-kind">
+      <option value="disk-delay">Its disks are slow</option>
+      <option value="disk-stall">Its disks stand still now and then</option>
+      <option value="packet-loss">Its network loses packets</option>
+      <option value="net-delay">Its network is slow</option>
+      <option value="cpu">Its processors have little time</option>
+      <option value="memory">It has too little memory</option></select></div>
+  <div class="field"><label for="f-level">How much</label>
+    <select id="f-level"><option>mild</option><option>medium</option>
+      <option selected>severe</option></select></div>
+  <div class="field"><label for="f-time">How long</label>
+    <select id="f-time"><option value="0">Until you heal it</option>
+      <option value="30">30 seconds</option>
+      <option value="120">2 minutes</option></select></div>
+  <p class="error" role="alert"></p>
+  <div class="buttons right"><button class="cancel">Cancel</button>
+    <button class="main go">Make it sick</button></div>
+</dialog>
+
+<dialog id="sure" aria-labelledby="s-title">
+  <h2 id="s-title"></h2>
+  <p id="s-text"></p>
+  <div class="field check" id="s-more-row"><input type="checkbox" id="s-more">
+    <label for="s-more" id="s-label"></label></div>
+  <div class="buttons right"><button id="s-no">Cancel</button>
+    <button id="s-yes" class="danger"></button></div>
+</dialog>
+
+<dialog id="console" aria-labelledby="t-title">
+  <h2 id="t-title"></h2>
+  <div id="screen" role="log" aria-label="Screen of the VM"><div
+    id="t-old"></div><div id="t-now"></div></div>
+  <textarea id="keys" aria-label="Type here for the VM"
+    placeholder="Type here" autocapitalize="off" autocomplete="off"
+    spellcheck="false"></textarea>
+  <div class="foot"><span class="small" id="t-hint"></span>
+    <button id="t-close">Close</button></div>
+</dialog>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -142,10 +325,23 @@ async function ask(path, body) {
   if (!r.ok) throw Object.assign(new Error(data.error), { status: r.status });
   return data;
 }
-async function order(op, name) {
-  try { await ask("/api/do", { op, name }); message = ""; }
-  catch (e) { message = "That did not work: " + e.message + "."; }
-  update();
+const clean = text => text.replace(/^vmm: /gm, "").replace(/\.$/, "");
+const mine = new Set(), closed = new Set();   // jobs of this page
+// Returns "" when it is done or goes on in the background, or why not.
+async function command(body) {
+  let error = "";
+  message = "";
+  try { mine.add((await ask("/api/do", body)).job); }
+  catch (e) { error = clean(e.message); }
+  update(true);
+  return error;
+}
+async function order(body) {
+  const error = await command(body);
+  if (error) {
+    message = "That did not work: " + error + ".";
+    notice(message);
+  }
 }
 
 // The numbers of a host, see measure_print in detect/measure.c
@@ -187,11 +383,13 @@ function newCard(name) {
   c.state = make("span", "state");
   head.append(title, c.state);
   c.address = make("div", "small num");
+  c.rowOf = {};
+  c.managed = false;
   c.why = make("ul", "why");
   c.clear = make("button", "", "It is healthy again");
   c.clear.style.marginTop = "10px";
   c.clear.title = "Takes the mark away, so that it may get VMs";
-  c.clear.onclick = () => order("clear", name);
+  c.clear.onclick = () => order({ op: "clear", name });
   const grid = make("div", "signals");
   for (const [key, label, , help] of SIGNALS) {
     const s = make("div", "signal"), row = make("div");
@@ -209,25 +407,85 @@ function newCard(name) {
     c.signals[key] = { value, line };
     grid.append(s);
   }
+  c.signalGrid = grid;
+  vmTable(c, "VMs of " + name,
+    ["VM", "State", "CPU", "Disk/s", "Request", "Slowdown", ""]);
+  c.lab = make("div", "foot");
+  c.faults = make("span", "small");
+  c.heal = make("button", "little", "Heal");
+  c.heal.onclick = () => order({ op: "heal", name });
+  c.hurt = make("button", "little", "Make it sick");
+  c.hurt.onclick = () => openFault(name);
+  c.lab.append(c.faults, c.heal, c.hurt);
+  c.box.append(head, c.address, c.why, c.clear, grid, c.table, c.none, c.lab);
+  return c;
+}
+function vmTable(c, label, columns) {
   const scroll = make("div", "scroll"), table = make("table");
   scroll.tabIndex = 0;
-  scroll.setAttribute("aria-label", "VMs of " + name);
-  const top = make("tr");
-  for (const t of ["VM", "CPU", "Disk/s", "Request", "Slowdown"]) {
-    const th = make("th", "", t);
-    th.scope = "col";
+  scroll.setAttribute("aria-label", label);
+  const top = make("tr"), thead = make("thead");
+  for (const t of columns) {
+    const th = make(t ? "th" : "td", "", t);
+    if (t) th.scope = "col";
     top.append(th);
   }
   c.rows = make("tbody");
-  const thead = make("thead");
   thead.append(top);
   table.append(thead, c.rows);
   scroll.append(table);
   c.none = make("div", "small", "No VMs");
   c.table = scroll;
-  c.box.append(head, c.address, c.why, c.clear, grid, scroll, c.none);
-  return c;
 }
+
+// Rows stay the same elements, so that the keyboard does not lose its place.
+// vms: name, cells, place (undefined: not ours to manage), info
+function showRows(c, vms) {
+  vms.sort((a, b) => a.name < b.name ? -1 : 1);
+  vms.forEach((v, i) => {
+    const managed = v.place !== undefined;
+    let r = c.rowOf[v.name];
+    if (r && r.managed !== managed) { r.tr.remove(); r = null; }
+    if (!r) {
+      r = c.rowOf[v.name] = { tr: make("tr"), managed, cells: [] };
+      const first = make("td");
+      if (managed) {
+        const name = make("button", "name", v.name);
+        name.onclick = () => openVm(r.place, v.name);
+        first.append(name);
+      } else first.textContent = v.name;
+      r.tr.append(first);
+      for (const [] of v.cells) r.cells.push(r.tr.appendChild(make("td")));
+      const last = r.tr.appendChild(make("td"));
+      if (managed) {
+        r.act = make("button", "little");
+        r.act.onclick = () => isOn(r.info) ? openConsole(r.place, v.name)
+          : order({ op: "start", place: r.place, name: v.name });
+        last.append(r.act);
+      }
+    }
+    r.place = v.place;
+    r.info = v.info;
+    v.cells.forEach(([text, style], n) => {
+      say(r.cells[n], text);
+      r.cells[n].className = style || "";
+    });
+    if (managed) {
+      say(r.act, isOn(v.info) ? "Console" : "Start");
+      const label = `${r.act.textContent} ${v.name}`;
+      if (r.act.ariaLabel !== label) r.act.ariaLabel = label;
+    }
+    if (c.rows.children[i] !== r.tr) c.rows.insertBefore(r.tr, c.rows.children[i] || null);
+  });
+  for (const name in c.rowOf)
+    if (!vms.some(v => v.name === name)) {
+      c.rowOf[name].tr.remove();
+      delete c.rowOf[name];
+    }
+  c.table.hidden = vms.length === 0;
+  c.none.hidden = vms.length > 0;
+}
+const isOn = info => !["stopped", "failed"].includes(info.state);
 
 function draw(line, values, least) {
   const most = Math.max(least, ...values) * 1.1;
@@ -236,7 +494,7 @@ function draw(line, values, least) {
     `${from + i},${(27 - 26 * Math.max(0, v) / most).toFixed(1)}`).join(" "));
 }
 
-function showHost(name, address, online, health, why) {
+function showHost(name, address, online, health, why, managed) {
   const c = cards[name] || (cards[name] = newCard(name));
   if (!c.box.isConnected) $("hosts").append(c.box);
   const [style, text] = kind(online, health);
@@ -279,23 +537,106 @@ function showHost(name, address, online, health, why) {
     if (list.length > POINTS) list.shift();
     draw(s.line, list, least[key]);
   }
-  c.table.hidden = h.vms.length === 0;
-  c.none.hidden = h.vms.length > 0;
-  c.rows.replaceChildren(...h.vms.sort((a, b) => a.name < b.name ? -1 : 1)
-    .map(v => {
-      const tr = make("tr");
-      tr.append(make("td", "", v.name),
-        make("td", "", Math.round(v.run / 10) + "%"),
-        make("td", "", String(v.requests)),
-        make("td", "", v.requests ? ms(v.disk) : "–"),
-        make("td", slow[v.name] ? "slow" : "",
-          slow[v.name] ? (slowdown[v.name] === "-" ? "slow"
-            : slowdown[v.name] + " slow") : slowdown[v.name] || "–"));
-      return tr;
-    }));
+  const measured = Object.fromEntries(h.vms.map(v => [v.name, v]));
+  const names = managed ? managed.vms.map(v => v.name) : Object.keys(measured);
+  showRows(c, names.map(vm => {
+    const v = measured[vm], info = managed && managed.vms.find(x => x.name === vm);
+    const on = v && (!info || isOn(info));
+    return { name: vm, info, place: managed ? managed.place : undefined, cells: [
+      [info ? info.state : "running", info && info.state === "failed" ? "slow" : ""],
+      [on ? Math.round(v.run / 10) + "%" : "–"], [on ? String(v.requests) : "–"],
+      [on && v.requests ? ms(v.disk) : "–"],
+      on && slow[vm] ? [slowdown[vm] === "-" ? "slow" : slowdown[vm] + " slow",
+        "slow"] : [on && slowdown[vm] || "–"]] };
+  }));
+  const ill = faultsOf(name);
+  c.lab.hidden = last.kind !== "lab";
+  say(c.faults, ill.length ? "Made sick: " + ill.join(", ") : "");
+  c.heal.hidden = ill.length === 0;
 }
 
+// "vmm lab status" is a table for people
+function faultsOf(host) {
+  const line = (last.lab || "").split("\n").find(l => l.startsWith(host + " "));
+  return line ? line.match(/(disk-delay|disk-stall|packet-loss|net-delay|cpu|memory) [\d.e+-]+ (ms|% left|% taken|%)/g) || [] : [];
+}
+function labDisks() {
+  const line = (last.lab || "").split("\n").find(l => l.startsWith("Disks: "));
+  return line && line !== "Disks: none" ? line.slice(7).split(", ") : [];
+}
+
+// The VMs of this computer, when it is no host of a cluster
+const before = {};
+let own = null;
+function showOwn(vms, title) {
+  if (!own) {
+    own = { box: make("article", "host"), rowOf: {} };
+    own.title = make("h2");
+    own.title.id = "own";
+    own.box.setAttribute("aria-labelledby", "own");
+    own.net = make("div", "small");
+    own.net.style.margin = "4px 0 12px";
+    vmTable(own, "VMs of this computer",
+      ["VM", "State", "CPU", "Memory", "Address", ""]);
+    own.box.append(own.title, own.net, own.table, own.none);
+  }
+  if (!own.box.isConnected) $("hosts").append(own.box);
+  say(own.title, title);
+  say(own.net, last.network ? "The network for VMs is ready"
+    : "The network for VMs is not ready, so they start without it. At the " +
+      "terminal: sudo vmm network up");
+  showRows(own, vms.map(v => {
+    const old = before[v.name];
+    let cpu = "–";
+    if (v.uptime_ms !== undefined && isOn(v)) {
+      const time = old ? v.uptime_ms - old.uptime_ms : 0;
+      if (time > 0) v.percent = Math.round((v.cpu_ms - old.cpu_ms) * 100 / time);
+      else if (time === 0 && old) v.percent = old.percent;
+      if (v.percent !== undefined) cpu = v.percent + "%";
+    }
+    before[v.name] = v;
+    return { name: v.name, info: v, place: "", cells: [
+      [v.state, v.state === "failed" ? "slow" : ""], [cpu], [v.memory],
+      [v.address || "–"]] };
+  }));
+}
+
+let last = { kind: "" };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// All VMs that can be managed: { place, host, vm }
+function allVms() {
+  const list = (last.here || []).map(vm => ({ place: "", host: last.name, vm }));
+  for (const place in last.places || {})
+    for (const vm of last.places[place]) list.push({ place, host: place, vm });
+  return list;
+}
 function show(state) {
+  last = state;
+  showTasks();
+  showSnapshots();
+  const own_vms = state.here || [];
+  $("new").hidden = false;
+  if (state.cluster) showCluster(state.cluster);
+  else if (state.kind === "alone") {
+    for (const name in cards) { cards[name].box.remove(); delete cards[name]; }
+    $("modes").hidden = $("past").hidden = true;
+    const on = own_vms.filter(isOn).length;
+    say($("title"), own_vms.length === 0 ? "No VMs yet"
+      : on === 0 ? "No VM is running" : `${plural(on, "VM")} running`);
+    say($("below"), `${plural(own_vms.length, "VM")} on this computer.`);
+    document.title = $("title").textContent + " - vmm";
+    notice(message);
+  } else {
+    say($("title"), "No connection");
+    document.title = "No connection - vmm";
+    notice("The controller does not answer. What you see about hosts is old.");
+  }
+  if (state.kind === "alone" || (own_vms.length && !cards[state.name]))
+    showOwn(own_vms, "This computer");
+  else if (own) own.box.remove();
+  if ($("vm").open) showVm();
+}
+function showCluster(state) {
   const seen = [], bad = [], odd = [];
   for (let i = 1; state.list["host" + i] !== undefined; i++) {
     const name = state.list["host" + i], online = state.list[`host${i}_online`];
@@ -303,8 +644,10 @@ function show(state) {
     seen.push(name);
     if (!online || health === "sick") bad.push([name, online ? "sick" : "offline"]);
     else if (health !== "healthy") odd.push([name, health]);
+    const vms = last.kind === "lab" ? (last.places || {})[name]
+      : name === last.name ? last.here : undefined;
     showHost(name, state.list[`host${i}_address`], online, health,
-      state.why[name]);
+      state.why[name], vms && { place: last.kind === "lab" ? name : "", vms });
   }
   for (const name in cards)
     if (!seen.includes(name)) { cards[name].box.remove(); delete cards[name]; }
@@ -317,7 +660,7 @@ function show(state) {
     : odd.length ? list
     : seen.length === 1 ? "The host is healthy"
     : `All ${seen.length} hosts are healthy`);
-  say($("below"), `${seen.length} hosts, ${vms} VMs. ` + (
+  say($("below"), `${plural(seen.length, "host")}, ${plural(vms, "VM")}. ` + (
     state.mode.model > 1 ? "The rules and the model decide."
     : state.mode.model ? "The rules decide. The model estimates how slow VMs are."
     : "The rules decide."));
@@ -348,9 +691,621 @@ function notice(text) {
   $("notice").hidden = !text;
 }
 
-let timer = 0, running = false;
-async function update() {
-  if (running) return;
+// ---- What is going on ----
+
+const DOING = { start: "Starting", stop: "Stopping", kill: "Turning off",
+  pause: "Pausing", resume: "Continuing", delete: "Deleting",
+  create: "Creating", migrate: "Moving", cancel: "Stopping the move of",
+  snapshot: "Saving", restore: "Restoring", forget: "Deleting the snapshot",
+  limit: "Limiting", inject: "Making sick", heal: "Healing",
+  clear: "Clearing the mark of", mode: "Changing the mode to" };
+const tasks = {}, doneAt = {};
+function showTasks() {
+  const list = [];
+  for (const j of last.jobs) {
+    if (j.running) mine.add(j.id);
+    else if (mine.has(j.id) && !doneAt[j.id]) doneAt[j.id] = Date.now();
+    const fresh = !j.running && Date.now() - doneAt[j.id] < 8000;
+    if (mine.has(j.id) && !closed.has(j.id) && (j.running || j.code || fresh))
+      list.push(j);
+  }
+  for (const id in tasks)
+    if (!list.some(j => j.id === Number(id))) {
+      tasks[id].li.remove();
+      delete tasks[id];
+    }
+  for (const j of list) {
+    let t = tasks[j.id];
+    if (!t) {
+      t = tasks[j.id] = { li: make("li"), text: make("span"),
+        bar: make("progress"), button: make("button", "little") };
+      t.li.append(t.text, t.bar, t.button);
+      $("tasks").append(t.li);
+    }
+    const doing = `${DOING[j.op] || j.op} ${j.name}`;
+    const p = j.text.match(/Round (\d+): (\d+) MB sent, (\d+) MB left/);
+    const failed = !j.running && j.code;
+    t.li.className = failed ? "failed" : "";
+    say(t.text, j.running ? doing + (p ? `: ${p[2]} MB sent, ${p[3]} MB left` : "")
+      : failed ? `${doing} did not work: ${clean(j.text) || "no reason given"}.`
+      : clean(j.text) || doing + ": done");
+    t.bar.hidden = !(j.running && p);
+    t.bar.ariaLabel = doing;
+    if (p) t.bar.value = Number(p[2]) / Math.max(1, Number(p[2]) + Number(p[3]));
+    const stop = j.running && j.op === "migrate";
+    t.button.hidden = !stop && !failed;
+    say(t.button, stop ? "Stop the move" : "Close");
+    t.button.onclick = stop
+      ? () => order({ op: "cancel", place: j.place, name: j.name })
+      : () => { closed.add(j.id); showTasks(); };
+  }
+}
+
+// ---- Dialogs ----
+
+// Every dialog with .go sends an order, and stays open if it is refused.
+function setUp(id, body) {
+  const d = $(id), error = d.querySelector(".error"), go = d.querySelector(".go");
+  d.querySelector(".cancel").onclick = () => d.close();
+  const send = async () => {
+    if (go.disabled) return;
+    go.disabled = true;
+    say(error, "");
+    const why = await command(body());
+    go.disabled = false;
+    if (why) say(error, "That did not work: " + why + ".");
+    else d.close();
+  };
+  go.onclick = send;
+  d.onkeydown = e => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") {
+      e.preventDefault();
+      send();
+    }
+  };
+}
+function openDialog(id) {
+  const error = $(id).querySelector(".error");
+  if (error) say(error, "");
+  $(id).showModal();
+}
+function choices(select, list, keep) {
+  const old = keep ? select.value : "";
+  if (select.dataset.list !== JSON.stringify(list)) {
+    select.dataset.list = JSON.stringify(list);
+    select.replaceChildren(...list.map(([value, text]) => {
+      const o = make("option", "", text);
+      o.value = value;
+      return o;
+    }));
+  }
+  if (list.some(([value]) => value === old)) select.value = old;
+}
+function placesToChoose(id) {
+  const list = Object.keys(last.places || {}).map(p => [p, p]);
+  list.push(["", "This computer"]);
+  choices($(id), list, false);
+  $(id).selectedIndex = 0;
+  $(id + "-row").hidden = list.length === 1;
+}
+let answerSure = null;
+function sure(title, text, button, more) {
+  say($("s-title"), title);
+  say($("s-text"), text);
+  say($("s-yes"), button);
+  $("s-more-row").hidden = !more;
+  $("s-more").checked = false;
+  say($("s-label"), more || "");
+  $("sure").showModal();
+  $("s-no").focus();
+  return new Promise(resolve => { answerSure = resolve; });
+}
+$("s-yes").onclick = () => {
+  const answer = answerSure;
+  answerSure = null;
+  $("sure").close();
+  answer({ more: $("s-more").checked });
+};
+$("s-no").onclick = () => $("sure").close();
+$("sure").onclose = () => { if (answerSure) answerSure(null); };
+
+function freeName(start) {
+  const used = allVms().map(v => v.vm.name);
+  let n = 1;
+  while (used.includes(start + n)) n++;
+  return start + n;
+}
+function createFields() {
+  const lab = $("c-where").value !== "", disk = $("c-disk").value;
+  const used = allVms().flatMap(v => v.vm.disks.map(d => d.file));
+  $("c-size-row").hidden = disk !== "new";
+  $("c-image-row").hidden = $("c-boot-row").hidden = disk !== "old" || lab;
+  $("c-old-row").hidden = disk !== "old" || !lab;
+  if (lab) $("c-boot").checked = false;
+  const free = labDisks().filter(d => !used.some(u => u.endsWith("/" + d)));
+  choices($("c-old"), free.map(d => [d, d]), true);
+  $("images").replaceChildren(...last.images.filter(i => !used.includes(i))
+    .map(i => { const o = make("option"); o.value = i; return o; }));
+  say($("c-hint"), !lab && $("c-net").checked && !last.network
+    ? "The network is not ready, so the VM starts without it. At the " +
+      "terminal: sudo vmm network up" : "");
+}
+$("new").onclick = () => {
+  $("c-name").value = freeName("vm");
+  $("c-boot").checked = true;
+  $("c-image").value = "";
+  placesToChoose("c-where");
+  createFields();
+  openDialog("create");
+  $("c-name").select();
+};
+for (const id of ["c-where", "c-disk", "c-net"]) $(id).onchange = createFields;
+setUp("create", () => {
+  const disk = $("c-disk").value, place = $("c-where").value;
+  const body = { op: "create", name: $("c-name").value.trim(), place,
+    memory: $("c-memory").value, cpu: Math.trunc(Number($("c-cpu").value)),
+    no_net: $("c-net").checked ? 0 : 1, boot: $("c-boot").checked ? 1 : 0 };
+  if (disk === "new") body.new_disk = $("c-size").value;
+  if (disk === "old") body.disk = place ? $("c-old").value || "-"
+    : $("c-image").value.trim() || "-";
+  return body;
+});
+
+let sickHost = "";
+function openFault(name) {
+  sickHost = name;
+  say($("f-title"), `Make ${name} sick`);
+  openDialog("fault");
+}
+setUp("fault", () => ({ op: "inject", name: sickHost, fault: $("f-kind").value,
+  strength: $("f-level").value, seconds: Number($("f-time").value) }));
+
+let snapshot = "";
+setUp("restore", () => ({ op: "restore", snapshot, name: $("r-name").value.trim(),
+  place: $("r-where").value, no_net: $("r-net").checked ? 0 : 1 }));
+const snapRows = {};
+function showSnapshots() {
+  const list = [...last.snapshots].sort((a, b) => b.time - a.time);
+  $("saved").hidden = list.length === 0;
+  for (const name in snapRows)
+    if (!list.some(s => s.name === name)) {
+      snapRows[name].tr.remove();
+      delete snapRows[name];
+    }
+  list.forEach((s, i) => {
+    let r = snapRows[s.name];
+    if (!r) {
+      r = snapRows[s.name] = { tr: make("tr"), when: make("td"), size: make("td") };
+      const last_cell = make("td"), go = make("button", "little", "Restore");
+      const gone = make("button", "little danger", "Delete");
+      go.ariaLabel = "Restore " + s.name;
+      gone.ariaLabel = "Delete the snapshot " + s.name;
+      gone.style.marginLeft = "8px";
+      go.onclick = () => {
+        snapshot = s.name;
+        say($("r-title"), "Restore " + s.name);
+        $("r-name").value = freeName(s.name.slice(0, 28) + "-");
+        placesToChoose("r-where");
+        openDialog("restore");
+        $("r-name").select();
+      };
+      gone.onclick = async () => {
+        if (await sure(`Delete the snapshot ${s.name}?`,
+            "This cannot be undone.", "Delete"))
+          order({ op: "forget", snapshot: s.name });
+      };
+      last_cell.append(go, gone);
+      r.tr.append(make("td", "", s.name), r.when, r.size, last_cell);
+    }
+    say(r.when, new Date(s.time * 1000).toLocaleString([],
+      { dateStyle: "medium", timeStyle: "short" }));
+    say(r.size, Math.max(1, Math.round(s.bytes / 1048576)) + " MB");
+    if ($("snapshots").children[i] !== r.tr)
+      $("snapshots").insertBefore(r.tr, $("snapshots").children[i] || null);
+  });
+}
+
+// ---- One VM ----
+
+let open = { place: "", name: "" };
+const found = () => allVms().find(v => v.vm.name === open.name &&
+  v.place === open.place);
+const vmOrder = async (op, more) => {
+  say($("vm-error"), "");
+  const why = await command({ op, name: open.name, place: open.place, ...more });
+  if (why) say($("vm-error"), "That did not work: " + why + ".");
+  return !why;
+};
+const BUTTONS = [
+  ["Console", on => on, () => {
+    $("vm").close();
+    openConsole(open.place, open.name);
+  }],
+  ["Start", on => !on, () => vmOrder("start")],
+  ["Pause", (on, state) => state === "running", () => vmOrder("pause")],
+  ["Continue", (on, state) => state === "paused", () => vmOrder("resume")],
+  ["Stop", (on, state) => on && state !== "stopping", () => vmOrder("stop")],
+  ["Turn off by force", on => on, async () => {
+    if (await sure(`Turn off ${open.name} by force?`, "This is like pulling " +
+        "the plug. What the VM has not saved is lost.", "Turn off"))
+      vmOrder("kill");
+  }],
+  ["Delete", on => !on, async () => {
+    const v = found();
+    if (!v) return;
+    const own_disk = v.place ? v.vm.disks.filter(d => d.file.endsWith(
+      "/disks/" + v.vm.name)) : v.vm.disks;
+    const shared = own_disk.some(d => allVms().some(o => o.vm.name !==
+      v.vm.name && o.vm.disks.some(x => x.file === d.file)));
+    const files = v.vm.disks.map(d => d.file).join("\n");
+    const answer = await sure(`Delete ${v.vm.name}?`, "This cannot be undone." +
+      (files ? " Its disks are kept, unless you choose otherwise:\n" + files : ""),
+      "Delete", own_disk.length && !shared
+        ? "Delete its disks too, with everything on them" : "");
+    if (answer && await vmOrder("delete", { disks: answer.more ? 1 : 0 }))
+      $("vm").close();
+  }],
+];
+const buttons = BUTTONS.map(([text, , action]) => {
+  const b = make("button", /Delete|force/.test(text) ? "danger" : "", text);
+  b.onclick = action;
+  $("vm-buttons").append(b);
+  return b;
+});
+function time(ms) {
+  const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h`
+    : h ? `${h} h ${m % 60} min` : m ? `${m} min ${s % 60} s` : `${s} s`;
+}
+function showVm() {
+  let v = found();
+  if (!v && open.place) {                    // did it move?
+    v = allVms().find(o => o.place && o.vm.name === open.name);
+    if (v) open.place = v.place;
+  }
+  if (!v) { if (last.here) $("vm").close(); return; }
+  const vm = v.vm, on = isOn(vm);
+  const facts = [["State", vm.state], ["Where", v.host || "This computer"],
+    ["Memory", vm.memory], ["Address", vm.address || "none"]];
+  if (on && vm.uptime_ms !== undefined)
+    facts.push(["Runs for", time(vm.uptime_ms)],
+      ["CPU time", `${time(vm.cpu_ms)}, limit ${vm.cpu_limit}%`]);
+  vm.disks.forEach((d, i) => facts.push([`Disk ${i + 1}`,
+    d.file + (d.read_only ? " (read-only)" : "")]));
+  if ($("vm-facts").dataset.text !== JSON.stringify(facts)) {
+    $("vm-facts").dataset.text = JSON.stringify(facts);
+    $("vm-facts").replaceChildren(...facts.flatMap(([a, b]) =>
+      [make("dt", "", a), make("dd", "num", b)]));
+  }
+  BUTTONS.forEach(([, when], i) => {
+    const hide = !when(on, vm.state);
+    // Do not let the keyboard fall out of the dialog.
+    if (hide && document.activeElement === buttons[i]) $("vm-close").focus();
+    buttons[i].hidden = hide;
+  });
+  const hosts = [], list = last.cluster && last.cluster.list;
+  for (let i = 1; list && list["host" + i] !== undefined; i++)
+    if (list[`host${i}_online`] && list["host" + i] !== v.host)
+      hosts.push([list["host" + i], list["host" + i]]);
+  const can_move = last.kind === "cluster" || (last.kind === "lab" && v.place);
+  $("vm-move-row").hidden = !on || !can_move || hosts.length === 0;
+  choices($("vm-move"), hosts, true);
+  $("vm-snap-row").hidden = !on;
+}
+function openVm(place, name) {
+  open = { place, name };
+  const v = found();
+  if (!v) return;
+  say($("vm-name"), name);
+  const used = last.snapshots.map(s => s.name), start = name.slice(0, 28) + "-";
+  let n = 1;
+  while (used.includes(start + n)) n++;
+  $("vm-snap").value = start + n;
+  $("vm-cpu").value = v.vm.cpu_limit;
+  $("vm-move").value = "";
+  openDialog("vm");
+  showVm();
+}
+$("vm-close").onclick = () => $("vm").close();
+$("vm-snap-go").onclick = () =>
+  vmOrder("snapshot", { snapshot: $("vm-snap").value.trim() });
+$("vm-move-go").onclick = async () => {
+  if (await vmOrder("migrate", { to: $("vm-move").value })) $("vm").close();
+};
+$("vm-cpu-go").onclick = () =>
+  vmOrder("limit", { cpu: Math.trunc(Number($("vm-cpu").value)) });
+
+// ---- The console ----
+
+// A small terminal of 80 x 24, as the VM expects it. What comes out of the VM
+// becomes text in boxes, and never HTML.
+const COLORS = ["#4a524c", "#ff8a80", "#7fd39b", "#e6c15c", "#86b8ee", "#d9a0e6",
+  "#7fd6d6", "#d7ddd8"];
+class Terminal {
+  constructor(reply) {
+    this.reply = reply;
+    this.reset();
+    $("t-old").replaceChildren();
+    $("t-now").replaceChildren();
+  }
+  blank() { return Array.from({ length: 80 }, () => [" ", ""]); }
+  reset() {
+    this.lines = Array.from({ length: 24 }, () => this.blank());
+    this.x = this.y = 0;
+    this.style = {};
+    this.css = "";
+    this.top = 0;
+    this.bottom = 23;
+    this.kept = [0, 0];
+    this.state = "";                         // of an unfinished sequence
+    this.cursor = true;
+  }
+  scroll() {
+    const [gone] = this.lines.splice(this.top, 1);
+    this.lines.splice(this.bottom, 0, this.blank());
+    if (this.top === 0 && !this.other) {
+      $("t-old").append(this.line(gone, -1));
+      if ($("t-old").childElementCount > 1000) $("t-old").firstChild.remove();
+    }
+  }
+  scrollBack() {
+    this.lines.splice(this.bottom, 1);
+    this.lines.splice(this.top, 0, this.blank());
+  }
+  down() {
+    if (this.y === this.bottom) this.scroll();
+    else if (this.y < 23) this.y++;
+  }
+  write(text) {
+    for (const c of text) {
+      if (this.state) this.sequence(c);
+      else if (c === "\x1b") this.state = c;
+      else if (c === "\n" || c === "\v" || c === "\f") this.down();
+      else if (c === "\r") this.x = 0;
+      else if (c === "\b") this.x = Math.max(0, Math.min(79, this.x) - 1);
+      else if (c === "\t") this.x = Math.min(79, (this.x >> 3) * 8 + 8);
+      else if (c >= " " && c !== "\x7f") {
+        if (this.x > 79) { this.x = 0; this.down(); }
+        this.lines[this.y][this.x++] = [c, this.css];
+      }
+    }
+    this.draw();
+  }
+  sequence(c) {
+    const s = this.state += c;
+    if (c === "\x18" || c === "\x1a" || s.length > 200) { this.state = ""; return; }
+    if (s[1] === "[") {
+      if (s.length > 2 && c >= "@" && c <= "~") { this.state = ""; this.csi(s); }
+    } else if ("]PX^_".includes(s[1])) {
+      if (c === "\x07" || s.endsWith("\x1b\\")) this.state = "";
+    } else if ("()*+#%".includes(s[1])) {
+      if (s.length > 2) this.state = "";
+    } else {
+      this.state = "";
+      if (c === "7") this.kept = [this.x, this.y];
+      if (c === "8") [this.x, this.y] = this.kept;
+      if (c === "D") this.down();
+      if (c === "E") { this.x = 0; this.down(); }
+      if (c === "M") {
+        if (this.y === this.top) this.scrollBack();
+        else if (this.y > 0) this.y--;
+      }
+      if (c === "c") this.reset();
+    }
+  }
+  csi(s) {
+    const c = s[s.length - 1], mode = s[2] === "?";
+    const p = s.slice(mode ? 3 : 2, -1).split(";").map(Number);
+    const n = Math.min(p[0] || 1, 999), row = this.lines[this.y];
+    const clear = (y, a, b) => {
+      for (let x = a; x < b; x++) this.lines[y][x] = [" ", ""];
+    };
+    const at = Math.min(79, this.x);
+    const go = (x, y) => {
+      this.x = Math.max(0, Math.min(79, x || 0));
+      this.y = Math.max(0, Math.min(23, y || 0));
+    };
+    if (mode && (c === "h" || c === "l")) {
+      if (p.includes(25)) this.cursor = c === "h";
+      if (p.includes(1049) || p.includes(47)) {
+        this.other = c === "h";
+        this.lines = this.lines.map(() => this.blank());
+      }
+    } else if (c === "A") go(at, this.y - n);
+    else if (c === "B") go(at, this.y + n);
+    else if (c === "C") go(at + n, this.y);
+    else if (c === "D") go(at - n, this.y);
+    else if (c === "E") go(0, this.y + n);
+    else if (c === "F") go(0, this.y - n);
+    else if (c === "G") go(n - 1, this.y);
+    else if (c === "d") go(at, n - 1);
+    else if (c === "H" || c === "f") go((p[1] || 1) - 1, n - 1);
+    else if (c === "J") {
+      if (p[0] === 1 || p[0] > 1)
+        for (let y = 0; y < (p[0] > 1 ? 24 : this.y); y++) clear(y, 0, 80);
+      if (!p[0]) for (let y = this.y + 1; y < 24; y++) clear(y, 0, 80);
+      clear(this.y, p[0] ? 0 : at, p[0] === 1 ? at + 1 : 80);
+    } else if (c === "K") clear(this.y, p[0] ? 0 : at, p[0] === 1 ? at + 1 : 80);
+    else if (c === "X") clear(this.y, at, Math.min(80, at + n));
+    else if (c === "P" || c === "@") {
+      const some = Array.from({ length: Math.min(n, 80 - at) }, () => [" ", ""]);
+      if (c === "P") { row.splice(at, some.length); row.push(...some); }
+      else { row.splice(at, 0, ...some); row.length = 80; }
+    } else if ((c === "L" || c === "M") && this.y >= this.top && this.y <= this.bottom)
+      for (let i = 0; i < Math.min(n, 24); i++) {
+        this.lines.splice(c === "L" ? this.bottom : this.y, 1);
+        this.lines.splice(c === "L" ? this.y : this.bottom, 0, this.blank());
+      }
+    else if (c === "S") for (let i = 0; i < Math.min(n, 24); i++) this.scroll();
+    else if (c === "T") for (let i = 0; i < Math.min(n, 24); i++) this.scrollBack();
+    else if (c === "r") {
+      const a = (p[0] || 1) - 1, b = (p[1] || 24) - 1;
+      if (a >= 0 && a < b && b < 24) [this.top, this.bottom] = [a, b];
+      go(0, 0);
+    } else if (c === "s") this.kept = [this.x, this.y];
+    else if (c === "u") [this.x, this.y] = this.kept;
+    else if (c === "n" && p[0] === 6)
+      this.reply(`\x1b[${this.y + 1};${Math.min(79, this.x) + 1}R`);
+    else if (c === "m") this.look(p);
+  }
+  look(p) {
+    for (let i = 0; i < p.length; i++) {
+      const v = p[i];
+      if (!v) this.style = {};
+      const t = this.style;
+      if (v === 1) t.bold = true;
+      if (v === 22) t.bold = false;
+      if (v === 7) t.turned = true;
+      if (v === 27) t.turned = false;
+      if (v >= 30 && v < 38) t.front = COLORS[v - 30];
+      if (v >= 90 && v < 98) t.front = COLORS[v - 90];
+      if (v === 39) t.front = "";
+      if (v >= 40 && v < 48) t.back = COLORS[v - 40];
+      if (v === 49) t.back = "";
+      if (v === 38 || v === 48) i += p[i + 1] === 5 ? 2 : 4;   // too many colours
+    }
+    const t = this.style, front = t.front || "#d7ddd8", back = t.back || "#101412";
+    this.css = Object.values(t).some(Boolean) ? [t.turned ? back : t.front || "",
+      t.turned ? front : t.back || "", t.bold ? "700" : ""].join("|") : "";
+  }
+  line(cells, cursor) {
+    const box = make("div");
+    let end = 80;
+    while (end > cursor + 1 && end > 0 && cells[end - 1][0] === " " &&
+      !cells[end - 1][1]) end--;
+    for (let x = 0; x < end;) {
+      const from = x, css = cells[x][1];
+      let text = "";
+      while (x < end && cells[x][1] === css && (x === from ||
+        (x !== cursor && from !== cursor))) text += cells[x++][0];
+      const span = make("span", from === cursor ? "cursor" : "", text);
+      if (css && from !== cursor)
+        [span.style.color, span.style.background, span.style.fontWeight] =
+          css.split("|");
+      box.append(span);
+    }
+    return box;
+  }
+  draw() {
+    if (this.waiting) return;
+    this.waiting = true;
+    setTimeout(() => {
+      this.waiting = false;
+      const box = $("screen");
+      const low = box.scrollTop + box.clientHeight > box.scrollHeight - 40;
+      $("t-now").replaceChildren(...this.lines.map((l, y) => this.line(l,
+        this.cursor && y === this.y ? Math.min(79, this.x) : -1)));
+      if (low) box.scrollTop = box.scrollHeight;
+    }, 16);
+  }
+}
+
+let talk = null;                             // the console that is open
+async function raw(path, body, stop) {
+  const r = await fetch(path, { method: body === undefined ? "GET" : "POST",
+    headers: { Authorization: "Bearer " + token }, body,
+    signal: stop || AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error((await r.json()).error);
+  return r;
+}
+const LEAVE = "To leave: Ctrl-A, then D. The VM keeps running.";
+async function openConsole(place, name) {
+  const t = talk = { id: 0, queue: [], sending: false, ended: false,
+    stop: new AbortController() };
+  t.terminal = new Terminal(text => { if (t.live) type(t, text); });
+  say($("t-title"), "Console of " + name);
+  say($("t-hint"), "Connecting");
+  $("console").showModal();
+  $("keys").value = "";
+  $("keys").focus();
+  try {
+    t.id = (await ask("/api/console", { place, name })).console;
+    if (talk !== t) { raw(`/api/console/${t.id}/end`, "").catch(() => {}); return; }
+    say($("t-hint"), LEAVE);
+    const decoder = new TextDecoder();
+    for (let next = 0; talk === t;) {
+      const r = await raw(`/api/console/${t.id}/${next}`, undefined,
+        t.stop.signal);
+      const data = await r.arrayBuffer();
+      if (talk !== t) return;
+      next = r.headers.get("X-Next");
+      t.terminal.write(decoder.decode(data, { stream: true }));
+      t.live = true;                         // the first part was old text
+      if (r.headers.get("X-Ended") === "1") break;
+    }
+    say($("t-hint"), "The connection to the VM has ended.");
+  } catch (e) {
+    if (talk === t) say($("t-hint"), "The console is closed: " + e.message + ".");
+  }
+  t.ended = true;
+}
+// One request after the other, so that no key overtakes another.
+async function type(t, text) {
+  t.queue.push(text);
+  if (t.sending) return;
+  t.sending = true;
+  while (t.queue.length && t.id && !t.ended && talk === t) {
+    // Escape and the next key together would look like one special key.
+    let part = t.queue.shift();
+    const alone = part === KEYS.Escape;
+    while (!alone && t.queue.length && t.queue[0] !== KEYS.Escape)
+      part += t.queue.shift();
+    try {
+      for (let i = 0; i < part.length; i += 1000)
+        await raw(`/api/console/${t.id}`, part.slice(i, i + 1000));
+      if (alone) await new Promise(r => setTimeout(r, 100));
+    } catch (e) { say($("t-hint"), "A key was lost: " + e.message + "."); }
+  }
+  t.sending = false;
+}
+$("console").onclose = () => {
+  const t = talk;
+  talk = null;
+  if (t) t.stop.abort();
+  if (t && t.id) raw(`/api/console/${t.id}/end`, "").catch(() => {});
+};
+$("console").oncancel = e => e.preventDefault();
+$("t-close").onclick = () => $("console").close();
+$("screen").onclick = () => { if (!String(getSelection())) $("keys").focus(); };
+const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b",
+  ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C",
+  ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F", Delete: "\x1b[3~",
+  PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
+let leaving = false;
+$("keys").onkeydown = e => {
+  if (!talk || e.isComposing || e.metaKey) return;
+  if (["Control", "Shift", "Alt"].includes(e.key)) return;
+  let text = KEYS[e.key];
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[a-z[\]\\]$/.test(e.key)) {
+    if (e.key === "v") return;               // the browser pastes
+    text = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 31);
+  }
+  if (leaving) {
+    leaving = false;
+    if (e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      $("console").close();
+      return;
+    }
+  } else if (text === "\x01") {
+    leaving = true;
+    e.preventDefault();
+    return;
+  }
+  if (text === undefined || (e.shiftKey && e.key === "Tab")) return;
+  e.preventDefault();
+  type(talk, text);
+};
+$("keys").oninput = e => {
+  if (e.isComposing || !talk) return;
+  type(talk, $("keys").value.replace(/\n/g, "\r"));
+  $("keys").value = "";
+};
+$("keys").addEventListener("compositionend", () => $("keys").oninput({}));
+
+let timer = 0, running = false, again = false;
+async function update(now) {
+  if (running) { again = again || now === true; return; }
   running = true;
   clearTimeout(timer);
   let next = 1000;
@@ -370,10 +1325,11 @@ async function update() {
     }
   }
   running = false;
-  if (next) timer = setTimeout(update, next);
+  if (next) timer = setTimeout(update, again ? 0 : next);
+  again = false;
 }
 for (const r of document.querySelectorAll("[name=mode]"))
-  r.onchange = () => order("mode", r.value);
+  r.onchange = () => order({ op: "mode", name: r.value });
 update();
 </script>
 </body>

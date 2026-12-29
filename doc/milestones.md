@@ -19,6 +19,7 @@
 | 10 | ML detector | Collect data, train, run in C, compare with rules | Large | 2,000 |
 | | **v1.0: Product** | | | |
 | 11 | Dashboard and security | Web dashboard, encryption, sandboxing | Large | 2,500 |
-| 12 | Final proof | 72-hour test, QEMU comparison, guide, real users | Medium | 1,000 |
+| 11b | A window | Manage VMs, the lab and sick hosts without the terminal | Medium | 2,000 |
+| 12 | Final proof | Long tests, QEMU comparison, guide, [final report](final-report.md) | Medium | 1,000 |
 
 *Line counts are rough estimates, including tests.*

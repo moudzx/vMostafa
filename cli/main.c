@@ -84,6 +84,7 @@ static void print_help(FILE *f)
         "  --at-most MS       accept this if it cannot get shorter\n"
         "  --speed MB         most megabytes per second (default: no limit)\n"
         "  --cancel           stop a migration that is going on\n"
+        "  --progress         show how far it is, also without a terminal\n"
         "\n"
         "Options of host start, only needed the first time:\n"
         "  --name NAME        name of this host\n"

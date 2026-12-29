@@ -654,13 +654,14 @@ int command_migrate(int argc, char **argv)
         { "at-most", required_argument, NULL, 'm' },
         { "speed",  required_argument, NULL, 's' },
         { "cancel", no_argument,       NULL, 'c' },
+        { "progress", no_argument,     NULL, 'P' },
         { NULL, 0, NULL, 0 },
     };
     static struct vm_config c;
     const char *to = NULL;
     char path[PATH_MAX], answer[4096];
     long long pause = 200, most = 0, speed = 0, *number;
-    bool cancel = false;
+    bool cancel = false, progress = isatty(1);
     int option, result;
     while ((option = getopt_long(argc, argv, "", options, NULL)) != -1) {
         char *end;
@@ -680,6 +681,9 @@ int command_migrate(int argc, char **argv)
             break;
         case 'c':
             cancel = true;
+            break;
+        case 'P':
+            progress = true;
             break;
         default:
             return EXIT_USAGE;
@@ -722,7 +726,7 @@ int command_migrate(int argc, char **argv)
     fclose(f);
 
     fflush(NULL);
-    pid_t child = isatty(1) ? fork() : -1;
+    pid_t child = progress ? fork() : -1;
     if (child == 0)
         show_progress(c.name);
     result = client_send(c.name, command, answer, sizeof answer);

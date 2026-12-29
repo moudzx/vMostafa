@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=vmm
+Comment=Create, move and watch virtual machines
+Exec=vmm-gui
+Icon=vmm
+Terminal=false
+Categories=System;Emulator;
+Keywords=virtual;machine;hypervisor;
+StartupWMClass=vmm

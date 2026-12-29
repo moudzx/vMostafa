@@ -140,7 +140,7 @@ def test_requests():
     check(not re.search(r"""(src|href)=["']?http|innerHTML|url\(""", page),
           "it loads nothing from elsewhere, and never builds HTML from text")
     status, text, _ = get("/api/state", token=token)
-    state = json.loads(text)
+    state = json.loads(text).get("cluster", {})
     check(status == 200 and state["list"]["host3"] == "gamma" and
           "line1" in state["why"]["alpha"] and state["mode"]["mode"] ==
           "advise" and key not in text,
@@ -159,13 +159,13 @@ def test_requests():
              get("/api/state", token=token, host="127.0.0.1")[0]]
     check(wrong == [403] * 3, "nobody gets in through another name", wrong)
     wrong = [get("/api/do", "POST", token=token, body=b)[0] for b in
-             ("", "{}", "[]", '{"op": "delete", "name": "web"}',
+             ("", "{}", "[]", '{"op": "run", "name": "web"}',
               '{"op": "mode", "name": "a b"}', '{"op": "mode"}',
               '{"op": "transfer", "name": "web"}', "x" * 3000)]
     wrong += [get("/api/do", token=token)[0], get("/../key", token=token)[0],
               get("/api/state", "POST", token=token, body="")[0]]
     check(wrong[:8] == [400] * 8 and wrong[8:] == [404] * 3,
-          "it can change the mode and clear a mark, and nothing else", wrong)
+          "orders that it does not know are refused", wrong)
     check(get("/api/do", "POST", token=token, body='{"op": "clear", "name": '
               '"alpha"}')[0] == 409, "why something is refused gets through")
     r = random.Random(7)
@@ -269,7 +269,7 @@ def test_browser():
 
         hosts[0].disk = 210
         time.sleep(6)
-        for _ in range(12):
+        for _ in range(40):
             page.keyboard.press("Tab")
             if page.evaluate("document.activeElement.textContent") == \
                     "It is healthy again":

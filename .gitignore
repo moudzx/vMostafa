@@ -1,5 +1,6 @@
 /vmm
 /vmm-run
+/vmm-gui
 build/
 guest/out/
 guest/work/

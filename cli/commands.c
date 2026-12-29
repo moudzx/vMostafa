@@ -24,7 +24,7 @@
 /* ---- Starting ------------------------------------------------------------ */
 
 /* The folder of this program, where vmm-run is too. */
-static void own_folder(char path[PATH_MAX])
+void own_folder(char path[PATH_MAX])
 {
     ssize_t n = readlink("/proc/self/exe", path, PATH_MAX - 1);
     path[n > 0 ? n : 0] = '\0';
@@ -269,6 +269,35 @@ static int add_disk(struct vm_config *c, char *text, bool boot)
     c->disk_read_only[slot] = read_only;
     c->disk_count++;
     return use_file("disk", text, c->disk[slot]);
+}
+
+int make_disk(const char *path, const char *size)
+{
+    char *end;
+    unsigned long long value = strtoull(size, &end, 10);
+    value <<= *end == 'G' ? 30 : 20;
+    if (*size < '1' || *size > '9' || value > 1ull << 44 ||
+        (strcmp(end, "M") != 0 && strcmp(end, "G") != 0))
+        return fail(EXIT_USAGE, "--size needs a size such as 512M or 2G");
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return fail(errno == EEXIST ? EXIT_REFUSED : EXIT_FAILED,
+                    "cannot create %s: %s", path, strerror(errno));
+    bool ok = ftruncate(fd, (off_t)value) == 0;
+    close(fd);
+    fflush(NULL);
+    pid_t child = ok ? fork() : -1;
+    if (child == 0) {
+        setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
+        execlp("mkfs.ext4", "mkfs.ext4", "-q", "-F", path, (char *)NULL);
+        _exit(127);
+    }
+    int status = 1;
+    if (child < 0 || waitpid(child, &status, 0) < 0 || status != 0) {
+        unlink(path);
+        return fail(EXIT_FAILED, "cannot make a file system in %s", path);
+    }
+    return EXIT_OK;
 }
 
 int command_run(int argc, char **argv)
