@@ -186,8 +186,11 @@ int client_console(const char *name)
     bool terminal = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
                     tcgetattr(STDIN_FILENO, &saved) == 0;
     if (terminal) {
-        fprintf(stderr, "Console of '%s'. To leave it, press Ctrl-A, then D. "
-                        "The VM keeps running.\n", name);
+        /* The supplied Linux says this itself. */
+        struct vm_config config;
+        if (store_load(name, &config) != 0 || !config.initrd[0])
+            fprintf(stderr, "Console of '%s'. To leave it, press Ctrl-A, then D. "
+                            "The VM keeps running.\n", name);
         struct termios raw = saved;
         cfmakeraw(&raw);
         raw.c_oflag |= OPOST;

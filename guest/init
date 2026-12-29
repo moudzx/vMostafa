@@ -25,7 +25,10 @@ if [ -e /proc/net/dev ]; then
     # The kernel set the address already, and noted the name server here.
     [ -e /proc/net/pnp ] && grep nameserver /proc/net/pnp >/etc/resolv.conf
 fi
-echo "vmm guest: Linux $(uname -r) is running"
+color() { printf '\033[1;%sm%s\033[0m' "$1" "$2"; }
+# The second one is for terminals with 256 colors.
+color '35;38;5;141' vMostafa; echo
+echo "$name: Linux $(uname -r) is running"
 
 # This VM has no power button: restarting is how it tells the hypervisor
 # that it is finished. The shell reads this file too, through ENV.
@@ -36,6 +39,11 @@ reboot()   { poweroff; }
 X
 . /tmp/commands
 export ENV=/tmp/commands
+cat >>/tmp/commands <<'X'
+# BusyBox greets when its shell starts. The first shell starts with its output
+# switched off, and this switches it on again. We have a greeting of our own.
+[ -n "$QUIET" ] && unset QUIET && exec >&2
+X
 
 # The first virtual disk, if there is one and it holds a file system.
 if [ -b /dev/vda ]; then
@@ -113,6 +121,10 @@ for word in $(cat /proc/cmdline); do
     esac
 done
 
-echo "Type 'exit' or 'poweroff' to stop the VM."
-setsid cttyhack sh
+echo "  $(color 32 help)               shows the commands of the shell"
+echo "  $(color 31 exit), $(color 31 poweroff)     to stop the VM"
+[ "$name" != vmm ] &&
+    echo "  $(color 33 Ctrl-A), then $(color 33 D)     to leave. The VM goes on"
+echo
+QUIET=1 setsid cttyhack sh -c 'exec sh -i >/dev/null'
 poweroff
