@@ -27,8 +27,8 @@ for _ in $(seq "$cycles"); do
     [ "$ok" -eq 1 ] && { cycle count || ok=0; }
 done
 sleep 0.5
-./vmm stop count --force >/dev/null
-./vmm log count | sed -n 's/^count //p' >"$work/got"
+./vmostafa stop count --force >/dev/null
+./vmostafa log count | sed -n 's/^count //p' >"$work/got"
 total=$(wc -l <"$work/got")
 if [ "$ok" -eq 1 ] && [ "$total" -gt "$cycles" ] &&
     seq "$total" | cmp -s - "$work/got"; then
@@ -37,7 +37,7 @@ else
     fail "a counter does not continue where it was"
 fi
 
-reports() { ./vmm log memory | grep -c "^memcheck: .* checked"; }
+reports() { ./vmostafa log memory | grep -c "^memcheck: .* checked"; }
 ok=1
 v run --name memory --no-net --kernel build/testos.bin --mem 128M \
     --cmd "memcheck 64 ${MEMORY_RATE:-400} 0"
@@ -50,8 +50,8 @@ for _ in $(seq 600); do                  # it still works after the last one
     [ "$ok" -eq 1 ] && [ "$(reports)" -le $((last + 1)) ] && sleep 0.1
 done
 [ "$(reports)" -gt $((last + 1)) ] || ok=0
-./vmm stop memory --force >/dev/null
-./vmm log memory >"$work/log"
+./vmostafa stop memory --force >/dev/null
+./vmostafa log memory >"$work/log"
 if [ "$ok" -eq 1 ] && ! grep -q "WRONG" "$work/log"; then
     pass "memory, saved and restored $cycles times: $(tail -n 1 "$work/log" | sed 's/.* s, //')"
 else
@@ -71,14 +71,14 @@ while [ "$ok" -eq 1 ] && [ "$saved" -lt "$cycles" ]; do
             saved=$((saved + 1))
         else
             # It may have finished just before we wanted to save it.
-            ./vmm log disk | grep -q "^io_verify" || ok=0
+            ./vmostafa log disk | grep -q "^io_verify" || ok=0
             break
         fi
     done
     wait_for disk "wrong blocks" || ok=0
-    ./vmm log disk | grep -q " 0 errors, 0 wrong blocks" || ok=0
-    ./vmm stop disk --force >/dev/null 2>&1
-    [ "$ok" -eq 1 ] && ./vmm delete disk --yes >/dev/null
+    ./vmostafa log disk | grep -q " 0 errors, 0 wrong blocks" || ok=0
+    ./vmostafa stop disk --force >/dev/null 2>&1
+    [ "$ok" -eq 1 ] && ./vmostafa delete disk --yes >/dev/null
     seed=$((seed + 1))
 done
 if [ "$ok" -eq 1 ]; then
@@ -112,11 +112,11 @@ for i in $(seq "$cycles"); do
     # Let it do something now and then, or it only gets saved.
     [ $((i % 5)) -eq 0 ] && sleep 1
 done
-rounds=$(./vmm log linux | grep -c "^round")
+rounds=$(./vmostafa log linux | grep -c "^round")
 wait_for linux "round $((rounds + 2)) ok" || ok=0
 v stop linux
 [ "$code" -eq 0 ] && ! grep -q "by force" "$work/out" || ok=0
-./vmm log linux >"$work/log"
+./vmostafa log linux >"$work/log"
 grep -E 'BAD|BUG:|WARNING: CPU|Call Trace|Oops|stall|I/O error' "$work/log" && ok=0
 e2fsck -fn "$work/linux.img" >"$work/out" 2>&1 || ok=0
 if [ "$ok" -eq 1 ]; then
@@ -145,7 +145,7 @@ wait_for web "line 5" || ok=0
 v snapshot web "$work/web.snap"
 [ "$code" -eq 0 ] && [ -s "$work/web.snap" ] &&
     [ -s "$work/web.snap.disk1" ] || ok=0
-at=$(./vmm log web | grep -c "^line")
+at=$(./vmostafa log web | grep -c "^line")
 wait_for web "line $((at + 3))" || ok=0          # it goes on
 v restore "$work/web.snap" --name copy
 [ "$code" -eq 0 ] || ok=0
@@ -217,7 +217,7 @@ if [ "$ok" -eq 1 ]; then
 else
     fail "disks that were changed"
 fi
-./vmm stop web --force >/dev/null
+./vmostafa stop web --force >/dev/null
 
 # A paused VM stays paused, and goes on afterwards.
 ok=1
@@ -226,20 +226,20 @@ wait_for rest "count 5" || ok=0
 v pause rest
 v snapshot rest "$work/rest.snap"
 [ "$code" -eq 0 ] && [ "$(state rest)" = paused ] || ok=0
-before=$(./vmm log rest | grep -c '^count')
+before=$(./vmostafa log rest | grep -c '^count')
 v resume rest
 wait_for rest "count $((before + 5))" || ok=0
 v restore "$work/rest.snap" --name again
 wait_for again "count $((before + 5))" || ok=0
-./vmm log again | sed -n 's/^count //p' >"$work/got"
+./vmostafa log again | sed -n 's/^count //p' >"$work/got"
 [ "$(head -n 1 "$work/got")" = $((before + 1)) ] || ok=0
 if [ "$ok" -eq 1 ]; then
     pass "a paused VM can be saved, and stays paused"
 else
     fail "a snapshot of a paused VM"
 fi
-./vmm stop rest --force >/dev/null
-./vmm stop again --force >/dev/null
+./vmostafa stop rest --force >/dev/null
+./vmostafa stop again --force >/dev/null
 
 # --- T3.2: damaged and hostile files ---------------------------------------
 
@@ -251,7 +251,7 @@ v snapshot small "$work/small.snap" --stop
 ok=1
 for seed in $(seq "$damaged"); do
     build/damage "$work/small.snap" "$work/bad.snap" "$seed" >"$work/what"
-    timeout 20 ./vmm-run --restore "$work/bad.snap" --disk "$work/small.img" \
+    timeout 20 ./vmostafa-run --restore "$work/bad.snap" --disk "$work/small.img" \
         >"$work/out" 2>&1 </dev/null
     if [ $? -ne 1 ] || ! grep -q "cannot restore" "$work/out" ||
         grep -qE "^count|guest (stopped|finished)" "$work/out"; then
@@ -261,7 +261,7 @@ for seed in $(seq "$damaged"); do
     fi
 done
 # The same command has to work with the good file, or this proves nothing.
-timeout 2 ./vmm-run --restore "$work/small.snap" --disk "$work/small.img" \
+timeout 2 ./vmostafa-run --restore "$work/small.snap" --disk "$work/small.img" \
     >"$work/good" 2>&1 </dev/null
 grep -q "^count" "$work/good" || ok=0
 if [ "$ok" -eq 1 ]; then

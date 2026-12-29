@@ -15,7 +15,7 @@ if [ ! -f "$image" ]; then
     exit 1
 fi
 if [ -e /sys/fs/cgroup/vmm-lab ]; then
-    echo "FAIL  a lab is running. First: ./vmm lab down"
+    echo "FAIL  a lab is running. First: ./vmostafa lab down"
     exit 1
 fi
 data=$PWD/build/ml
@@ -27,7 +27,7 @@ if [ ! -f "$data/postgres2.img" ] &&
 fi
 export VMM_LAB_HOME=$data/lab
 finish() {
-    ./vmm lab down --force >/dev/null 2>&1
+    ./vmostafa lab down --force >/dev/null 2>&1
     rm -rf "${data:?}/lab"
     [ -n "${SUDO_UID:-}" ] && chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$data"
 }
@@ -40,7 +40,7 @@ collect() {
     mkdir -p "$VMM_LAB_HOME/controller"
     echo '{"record": 1}' >"$VMM_LAB_HOME/controller/limits.json"
     chown -R "${SUDO_UID:-0}:${SUDO_GID:-0}" "$data"
-    ./vmm lab up >"$data/lab.txt" 2>&1 || { cat "$data/lab.txt"; return 1; }
+    ./vmostafa lab up >"$data/lab.txt" 2>&1 || { cat "$data/lab.txt"; return 1; }
     # Without this, the computer goes to sleep after a while.
     local awake=()
     if systemd-inhibit --what=idle:sleep:handle-lid-switch true 2>/dev/null; then

@@ -17,7 +17,7 @@ import threading
 import time
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
-VMM = os.path.abspath(os.environ.get("VMM", "./vmm"))
+VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 work = tempfile.mkdtemp(prefix="m9.", dir="build")
 work = os.path.abspath(work)
 port = 21000 + os.getpid() % 9000
@@ -207,13 +207,13 @@ try:
     code, why = vmm("why", "A")
     advice = [e["text"] for e in events("advice", n)]
     check(len(events("marked", n)) == 1 and len(advice) == 3 and
-          "vmm migrate web --to" in advice[0] + advice[1] + advice[2] and
+          "vmostafa migrate web --to" in advice[0] + advice[1] + advice[2] and
           not events("move", n) and not A.orders,
           "in mode advise, it says what to do and does nothing",
           events(None, n))
     check(code == 0 and "A: sick" in why and "80.0 ms. Normal is 0.2 ms" in why
           and "3 of its 3 VMs" in why and re.search(r"web .*slow", why),
-          "'vmm why' explains it in plain words", why)
+          "'vmostafa why' explains it in plain words", why)
 
     begin = ask("begin", "B", vm=B.vms["shop"]["id"], to="A")
     new = ask("register", "A", name="more")
@@ -376,7 +376,7 @@ try:
               (good, bad, events(None, n)))
     total = events()
     shown = vmm("watch", "--once", "--all")[1].strip().split("\n")
-    check(len(shown) == len(total), "'vmm watch --all' shows all events",
+    check(len(shown) == len(total), "'vmostafa watch --all' shows all events",
           (len(shown), len(total)))
 finally:
     running = False

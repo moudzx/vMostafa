@@ -1,4 +1,4 @@
-/* Internal interface of the vmm command. */
+/* Internal interface of the vmostafa command. */
 #ifndef CLI_H
 #define CLI_H
 
@@ -184,7 +184,7 @@ void network_dns(char *address, size_t size);
 /* lab/commands.c: simulated hosts */
 int  command_lab(int argc, char **argv);
 int  command_fault(int argc, char **argv);
-/* Run a program inside a host of the lab. "vmm" is this program. */
+/* Run a program inside a host of the lab. "vmostafa" is this program. */
 int  lab_run(const char *host, int argc, char **argv);
 bool lab_is_running(void);
 /* Where hosts of the lab see a disk, and the file that is behind it if it was

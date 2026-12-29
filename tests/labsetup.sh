@@ -5,7 +5,7 @@
 #   LOOSE=1   for slow machines: wait longer
 cd "$(dirname "$0")/.." || exit 1
 if [ -e /sys/fs/cgroup/vmm-lab ]; then
-    echo "FAIL  a lab is running. First: ./vmm lab down"
+    echo "FAIL  a lab is running. First: ./vmostafa lab down"
     exit 1
 fi
 failed=0
@@ -31,7 +31,7 @@ group=${SUDO_GID:-$user}
 work=$(mktemp -d "$PWD/build/labreal.XXXXXX") || exit 1
 chown "$user:$group" "$work"
 export VMM_LAB_HOME=$work/lab
-trap './vmm lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 name=$(getent passwd "$user" | cut -d: -f1)
 env -u SUDO_UID -u SUDO_GID -u SUDO_USER HOME="$(getent passwd "$user" |
     cut -d: -f6)" setpriv --reuid "$user" --regid "$group" --init-groups \

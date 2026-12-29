@@ -49,7 +49,7 @@ int error_errno(const char *what)
 {
     snprintf(last_error, sizeof last_error, "%s: %s", what, strerror(errno));
     if (!silent)
-        fprintf(stderr, "vmm-run: %s\n", last_error);
+        fprintf(stderr, "vmostafa-run: %s\n", last_error);
     return -1;
 }
 
@@ -62,7 +62,7 @@ int error_msg(const char *format, ...)
     if (silent)
         return -1;
     va_start(args, format);
-    fputs("vmm-run: ", stderr);
+    fputs("vmostafa-run: ", stderr);
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     va_end(args);

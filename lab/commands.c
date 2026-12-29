@@ -1,4 +1,4 @@
-/* The commands "vmm lab" and "vmm fault", and "vmm --host NAME". */
+/* The commands "vmostafa lab" and "vmostafa fault", and "vmostafa --host NAME". */
 #define _GNU_SOURCE
 #include "cli.h"
 #include "lab.h"
@@ -36,7 +36,7 @@ static int lab_connect(bool quiet)
     if (error == EACCES)
         fail(EXIT_REFUSED, "the lab belongs to somebody else");
     else
-        fail(EXIT_FAILED, "there is no lab. Run: sudo vmm lab up");
+        fail(EXIT_FAILED, "there is no lab. Run: sudo vmostafa lab up");
     return -1;
 }
 
@@ -139,7 +139,7 @@ int lab_run(const char *host, int argc, char **argv)
     return lab_answer(run_fd);
 }
 
-/* ---- vmm lab ------------------------------------------------------------- */
+/* ---- vmostafa lab ------------------------------------------------------------- */
 
 /* "sudo" tells who has called it, and the password window (pkexec) does, too.
  * Without root rights, nobody else can be the owner. */
@@ -241,7 +241,7 @@ static int lab_up(int argc, char **argv)
                                 "are only %u hosts", lab.controller,
                     lab.hosts);
     if (geteuid() != 0)
-        return fail(EXIT_FAILED, "this needs root rights. Run: sudo vmm lab "
+        return fail(EXIT_FAILED, "this needs root rights. Run: sudo vmostafa lab "
                                  "up");
     if ((result = lab_owner(&lab)))
         return result;
@@ -257,9 +257,9 @@ static int lab_up(int argc, char **argv)
     static char greeting[PATH_MAX + 512];
     snprintf(greeting, sizeof greeting,
              "The lab has %u hosts: lab1 to lab%u. For example:\n"
-             "  vmm lab disk web --size 256M\n"
-             "  vmm --host lab1 run --name web --disk %s/disks/web\n"
-             "  vmm fault inject lab1 disk-delay severe\n",
+             "  vmostafa lab disk web --size 256M\n"
+             "  vmostafa --host lab1 run --name web --disk %s/disks/web\n"
+             "  vmostafa fault inject lab1 disk-delay severe\n",
              lab.hosts, lab.hosts, lab.folder);
     daemon_greeting = greeting;
     if ((result = daemon_start(LAB_RUN "/log")) ||
@@ -277,13 +277,13 @@ static int lab_down(bool force)
     if (test < 0) {
         if (geteuid() != 0)
             return fail(EXIT_NOT_FOUND, "the lab is not running. If a crash "
-                        "left something behind: sudo vmm lab down");
+                        "left something behind: sudo vmostafa lab down");
         return lab_clean() ? (puts("The lab is down"), EXIT_OK)
                            : fail(EXIT_FAILED, "something is left");
     }
     if (!force) {
         /* Save the disks of all VMs. This program does that in each host. */
-        static char *const stop[] = { "vmm", "lab", "stop-vms", NULL };
+        static char *const stop[] = { "vmostafa", "lab", "stop-vms", NULL };
         for (unsigned i = 1; i <= LAB_MOST; i++) {
             char name[16], path[PATH_MAX];
             static struct lab_options lab;
@@ -453,7 +453,7 @@ int lab_disk_path(const char *name, char path[PATH_MAX], char file[PATH_MAX])
 
 int command_in_lab(int argc, char **argv)
 {
-    char *words[16] = { "vmm" };
+    char *words[16] = { "vmostafa" };
     if (argc > 14)
         return EXIT_USAGE;
     for (int i = 0; i < argc; i++)
@@ -461,7 +461,7 @@ int command_in_lab(int argc, char **argv)
     return lab_run("lab1", argc + 1, words);
 }
 
-/* ---- vmm fault ----------------------------------------------------------- */
+/* ---- vmostafa fault ----------------------------------------------------------- */
 
 static int print_faults(void)
 {

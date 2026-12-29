@@ -27,7 +27,7 @@ r = random.Random(seed)
 if os.getuid() != 0:
     sys.exit("FAIL  this needs root rights: sudo python3 tests/endurance.py")
 if os.path.exists("/sys/fs/cgroup/vmm-lab"):
-    sys.exit("FAIL  a lab is running. First: ./vmm lab down")
+    sys.exit("FAIL  a lab is running. First: ./vmostafa lab down")
 work = os.path.abspath(tempfile.mkdtemp(prefix="endurance.", dir="build"))
 os.environ["VMM_LAB_HOME"] = work + "/lab"
 HOSTS = ["lab1", "lab2", "lab3"]
@@ -45,7 +45,7 @@ VMS = {
 def vmm(*words, timeout=900):
     # A file, not a pipe: services in the background would keep a pipe open.
     with open(work + "/output", "w+") as f:
-        p = subprocess.run(["./vmm", *words], stdin=subprocess.DEVNULL,
+        p = subprocess.run(["./vmostafa", *words], stdin=subprocess.DEVNULL,
                            stdout=f, stderr=f, timeout=timeout)
         f.seek(0)
         return p.returncode, f.read()
@@ -110,7 +110,7 @@ def service_memory():
         with open(f"/sys/fs/cgroup/vmm-lab/{h}/cgroup.procs") as f:
             for pid in f.read().split():
                 try:
-                    if "vmm-run" in os.readlink(f"/proc/{pid}/exe"):
+                    if "vmostafa-run" in os.readlink(f"/proc/{pid}/exe"):
                         continue
                     text = open(f"/proc/{pid}/smaps_rollup").read()
                     total += int(re.search(r"Pss_Anon:\s+(\d+)", text)[1])

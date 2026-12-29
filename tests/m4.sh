@@ -36,7 +36,7 @@ fail() {
 os() {
     local cmd=$1 disk=$2
     shift 2
-    ./vmm-run --kernel "$testos" --timeout 600 --cmd "$cmd" --disk "$disk" \
+    ./vmostafa-run --kernel "$testos" --timeout 600 --cmd "$cmd" --disk "$disk" \
         "$@" >"$work/out" 2>&1
     code=$?
 }
@@ -45,7 +45,7 @@ os() {
 linux() {
     local cmd=$1 disk=$2
     shift 2
-    ./vmm-run --kernel "$kernel" --initrd "$initrd" --mem 256M --timeout 120 \
+    ./vmostafa-run --kernel "$kernel" --initrd "$initrd" --mem 256M --timeout 120 \
         --cmd "quiet $cmd" --disk "$disk" "$@" </dev/null >"$work/out" 2>&1
     code=$?
 }
@@ -79,7 +79,7 @@ result "a read-only disk cannot be changed" "writing is refused"
 lost=0
 total=0
 for run in $(seq "$kills"); do
-    ./vmm-run --kernel "$testos" --disk "$work/b.img" --cmd "io_log $run" \
+    ./vmostafa-run --kernel "$testos" --disk "$work/b.img" --cmd "io_log $run" \
         >"$work/log" 2>/dev/null &
     vm=$!
     sleep "0.$((RANDOM % 25 + 10))"
@@ -168,7 +168,7 @@ bad=0
 total=0
 for _ in $(seq "$crashes"); do
     new_disk
-    ./vmm-run --kernel "$kernel" --initrd "$initrd" --mem 256M \
+    ./vmostafa-run --kernel "$kernel" --initrd "$initrd" --mem 256M \
         --disk "$work/fs.img" --cmd "quiet vmm.run=/disk/save.sh" \
         </dev/null >"$work/log" 2>&1 &
     vm=$!
@@ -209,7 +209,7 @@ if [ -f "$work/root/init" ]; then
     mv "$work/root/init" "$work/root/start"
     truncate -s 32M "$work/root.img"
     mkfs.ext4 -q -F -d "$work/root" "$work/root.img"
-    ./vmm-run --kernel "$kernel" --mem 256M --timeout 120 \
+    ./vmostafa-run --kernel "$kernel" --mem 256M --timeout 120 \
         --disk "$work/root.img" --cmd "quiet root=/dev/vda rw init=/start vmm.check" \
         </dev/null >"$work/out" 2>&1
     code=$?
@@ -220,7 +220,7 @@ fi
 
 # --- Wrong use -------------------------------------------------------------
 
-./vmm-run --kernel "$testos" --disk "$work/a.img" --cmd "counter 20 100" \
+./vmostafa-run --kernel "$testos" --disk "$work/a.img" --cmd "counter 20 100" \
     >/dev/null 2>&1 &
 vm=$!
 sleep 1
@@ -229,7 +229,7 @@ second=$code
 grep -q "in use by another VM" "$work/out" || second=wrong
 wait "$vm"
 first=$?
-./vmm-run --kernel "$testos" --disk "$work/a.img,ro" --cmd "counter 20 100" \
+./vmostafa-run --kernel "$testos" --disk "$work/a.img,ro" --cmd "counter 20 100" \
     >/dev/null 2>&1 &
 vm=$!
 sleep 1

@@ -24,21 +24,21 @@ TESTOS_OBJ := $(patsubst testos/%,build/%.o,testos/boot.S testos/lib.c \
 
 # The window is optional, because it needs a package that not everybody has.
 GUI_PACKAGES := gtk+-3.0 webkit2gtk-4.1
-GUI := $(shell pkg-config --exists $(GUI_PACKAGES) 2>/dev/null && echo vmm-gui)
-all: vmm-run vmm build/testos.bin $(GUI)
+GUI := $(shell pkg-config --exists $(GUI_PACKAGES) 2>/dev/null && echo vmostafa-gui)
+all: vmostafa-run vmostafa build/testos.bin $(GUI)
 ifeq ($(GUI),)
-	@echo "There is no window (vmm-gui). For it: sudo apt install libwebkit2gtk-4.1-dev"
+	@echo "There is no window (vmostafa-gui). For it: sudo apt install libwebkit2gtk-4.1-dev"
 endif
 
-vmm-gui: gui/vmm-gui.c
+vmostafa-gui: gui/vmm-gui.c
 	$(CC) -std=gnu11 -Wall -Wextra -Wshadow $(CFLAGS) \
 	      $$(pkg-config --cflags $(GUI_PACKAGES)) -o $@ $< $(LDFLAGS) \
 	      $$(pkg-config --libs $(GUI_PACKAGES))
 
-vmm-run: $(CORE_SRC) $(HEADERS)
+vmostafa-run: $(CORE_SRC) $(HEADERS)
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CORE_SRC) $(LDFLAGS) -lssl -lcrypto
 
-vmm: $(CLI_SRC) $(HEADERS) cli/dashboard.html
+vmostafa: $(CLI_SRC) $(HEADERS) cli/dashboard.html
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -pthread -o $@ $(CLI_SRC) $(LDFLAGS) -lm -lssl -lcrypto
 
 build:
@@ -62,12 +62,12 @@ build/testos.bin: build/testos.elf build/mkimage
 	mv $@.tmp $@
 
 run: all
-	./vmm-run --kernel build/testos.bin --cmd selftest
+	./vmostafa-run --kernel build/testos.bin --cmd selftest
 
 # Boot Linux and open a shell in it. Files in /disk are kept in disk.img.
-linux: vmm-run disk.img
+linux: vmostafa-run disk.img
 	@test -f guest/out/bzImage || { echo "run 'make guest' first"; exit 1; }
-	./vmm-run --kernel guest/out/bzImage --mem 256M \
+	./vmostafa-run --kernel guest/out/bzImage --mem 256M \
 	          --initrd guest/out/initramfs.cpio.gz --disk disk.img
 
 # An empty 256 MB disk with a file system. It takes space only when used.
@@ -80,8 +80,8 @@ disk.img:
 guest:
 	bash guest/build.sh
 
-test: all build/netcheck build/damage build/vmm-run-checked build/vmm-checked \
-      build/faults/vmm-run build/faults/vmm build/ruletest build/modeltest build/securetest build/sandbox
+test: all build/netcheck build/damage build/vmostafa-run-checked build/vmostafa-checked \
+      build/faults/vmostafa-run build/faults/vmostafa build/ruletest build/modeltest build/securetest build/sandbox
 	bash tests/m1.sh
 	bash tests/m2.sh
 	bash tests/m3.sh
@@ -163,57 +163,61 @@ soak: all build/netcheck
 
 # The hypervisor with checks for memory errors, attacked for some minutes.
 MINUTES ?= 60
-build/vmm-run-checked: $(CORE_SRC) $(HEADERS) | build
+build/vmostafa-run-checked: $(CORE_SRC) $(HEADERS) | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
 	      -fno-sanitize-recover=all -pthread -o $@ $(CORE_SRC) -lssl -lcrypto
 
-build/vmm-checked: $(CLI_SRC) $(HEADERS) cli/dashboard.html | build
+build/vmostafa-checked: $(CLI_SRC) $(HEADERS) cli/dashboard.html | build
 	$(CC) $(HOST_FLAGS) -O1 -g -fsanitize=address,undefined \
 	      -fno-sanitize-recover=all -pthread -o $@ $(CLI_SRC) -lm -lssl -lcrypto
 
 # A hypervisor that can be broken at exact points. Only for the tests.
-build/faults/vmm-run: $(CORE_SRC) $(HEADERS) | build
+build/faults/vmostafa-run: $(CORE_SRC) $(HEADERS) | build
 	mkdir -p build/faults
 	$(CC) $(HOST_FLAGS) $(CFLAGS) -DVMM_FAULTS -pthread -o $@ $(CORE_SRC) -lssl -lcrypto
 
-build/faults/vmm: vmm | build
+build/faults/vmostafa: vmostafa | build
 	mkdir -p build/faults
-	cp vmm $@
+	cp vmostafa $@
 
-fuzz: all build/vmm-run-checked build/vmm-checked build/damage
+fuzz: all build/vmostafa-run-checked build/vmostafa-checked build/damage
 	bash tests/fuzz.sh $(MINUTES)
 
-# Afterwards, "vmm" works in every folder. Needs sudo for /usr/local.
+# Afterwards, "vmostafa" works in every folder. Needs sudo for /usr/local.
 PREFIX ?= /usr/local
 SHARE  := $(PREFIX)/share
 ICONS  := $(SHARE)/icons/hicolor/scalable/apps
+# Until v0.5, the programs had these names.
+OLD_NAMES := vmm vmm-run vmm-gui
 install:
-	@test -x vmm && test -x vmm-run && test -f guest/out/bzImage || \
+	@test -x vmostafa && test -x vmostafa-run && test -f guest/out/bzImage || \
 		{ echo "run 'make' and 'make guest' first"; exit 1; }
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/vmm
-	install -m 755 vmm vmm-run $(DESTDIR)$(PREFIX)/bin
+	install -m 755 vmostafa vmostafa-run $(DESTDIR)$(PREFIX)/bin
 	install -m 644 guest/out/bzImage guest/out/initramfs.cpio.gz ml/forest.model \
 		$(DESTDIR)$(PREFIX)/lib/vmm
+	rm -f $(addprefix $(DESTDIR)$(PREFIX)/bin/,$(OLD_NAMES))
 
-	@test ! -x vmm-gui || { set -e; \
+	@test ! -x vmostafa-gui || { set -e; \
 		install -d $(DESTDIR)$(SHARE)/applications $(DESTDIR)$(ICONS); \
-		install -m 755 vmm-gui $(DESTDIR)$(PREFIX)/bin; \
+		install -m 755 vmostafa-gui $(DESTDIR)$(PREFIX)/bin; \
 		install -m 644 gui/vmm.desktop $(DESTDIR)$(SHARE)/applications; \
 		install -m 644 gui/vmm.svg $(DESTDIR)$(ICONS); }
 
-# An icon in the menu of this user, for vmm-gui in this folder. No sudo needed.
+# An icon in the menu of this user, for vmostafa-gui in this folder. No sudo needed.
 MENU := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
-menu: vmm vmm-gui
+menu: vmostafa vmostafa-gui
 	install -d "$(MENU)/applications" "$(MENU)/icons/hicolor/scalable/apps"
 	install -m 644 gui/vmm.svg "$(MENU)/icons/hicolor/scalable/apps"
-	sed 's|^Exec=.*|Exec="$(CURDIR)/vmm-gui"|' gui/vmm.desktop \
+	sed 's|^Exec=.*|Exec="$(CURDIR)/vmostafa-gui"|' gui/vmm.desktop \
 		> "$(MENU)/applications/vmm.desktop"
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/vmm-gui \
+	rm -f $(addprefix $(DESTDIR)$(PREFIX)/bin/,$(OLD_NAMES))
+	rm -f $(DESTDIR)$(PREFIX)/bin/vmostafa-gui \
 		$(DESTDIR)$(SHARE)/applications/vmm.desktop $(DESTDIR)$(ICONS)/vmm.svg
-	rm -f $(DESTDIR)$(PREFIX)/bin/vmm $(DESTDIR)$(PREFIX)/bin/vmm-run
+	rm -f $(DESTDIR)$(PREFIX)/bin/vmostafa $(DESTDIR)$(PREFIX)/bin/vmostafa-run
 	rm -rf $(DESTDIR)$(PREFIX)/lib/vmm
 
 clean:
-	rm -rf vmm-run vmm vmm-gui build
+	rm -rf vmostafa-run vmostafa vmostafa-gui build

@@ -14,12 +14,12 @@ if [ "$(id -u)" -ne 0 ]; then
     exec sudo --preserve-env=EPISODES,HEALTHY,FAULTS,LOOSE bash "$0"
 fi
 if [ -e /sys/fs/cgroup/vmm-lab ]; then
-    echo "FAIL  a lab is running. First: ./vmm lab down"
+    echo "FAIL  a lab is running. First: ./vmostafa lab down"
     exit 1
 fi
 work=$(mktemp -d "$PWD/build/m9.XXXXXX") || exit 1
 export VMM_LAB_HOME=$work/lab
-trap './vmm lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 episodes=${EPISODES:-3}
 healthy=${HEALTHY:-120}
 view=lab1                                    # we ask here, never the sick host
@@ -31,11 +31,11 @@ pass() { echo "PASS  $1"; }
 fail() {
     echo "FAIL  $1"
     [ -s "$work/out" ] && tail -n 20 "$work/out" | sed 's/^/      /'
-    ./vmm --host $view watch --once 2>/dev/null | tail -n 12 | sed 's/^/      /'
+    ./vmostafa --host $view watch --once 2>/dev/null | tail -n 12 | sed 's/^/      /'
     failed=1
 }
-v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
-on() { ./vmm --host "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+v() { ./vmostafa "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+on() { ./vmostafa --host "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
 # How many events of this kind came after line FROM? count FROM TYPE [HOST]
 count() {
     tail -n +$(($1 + 1)) "$log" |
@@ -43,12 +43,12 @@ count() {
 }
 lines() { wc -l <"$log"; }
 where() {                                    # where VM: the host that has it
-    ./vmm --host $view hosts 2>/dev/null |
+    ./vmostafa --host $view hosts 2>/dev/null |
         awk -v vm="$1" '{ for (i = 5; i <= NF; i++) { sub(",", "", $i)
             if ($i == vm) print $1 } }'
 }
 emptiest() {                                 # the host with the fewest VMs
-    ./vmm --host $view hosts 2>/dev/null |
+    ./vmostafa --host $view hosts 2>/dev/null |
         awk '/online/ { print NF, $1 }' | sort -n | awk 'NR == 1 { print $2 }'
 }
 # until SECONDS COMMAND...
@@ -62,7 +62,7 @@ until_ok() {
     return 1
 }
 all_fine() {
-    [ "$(./vmm --host $view hosts 2>/dev/null | grep -c 'online *healthy')" -eq 3 ]
+    [ "$(./vmostafa --host $view hosts 2>/dev/null | grep -c 'online *healthy')" -eq 3 ]
 }
 number() { sed -n "s/.*\"$1\": \([0-9]*\).*/\1/p"; }
 
@@ -102,7 +102,7 @@ for vm in $vms; do
     i=$((i + 1))
 done
 busy() {                                     # do all of them have work?
-    for h in 1 2 3; do ./vmm --host $view why lab$h --raw 2>/dev/null; done |
+    for h in 1 2 3; do ./vmostafa --host $view why lab$h --raw 2>/dev/null; done |
         awk -v want="$(echo $vms | wc -w)" '/^V/ && $10 >= 1 && $14 >= 2 { n++ }
             END { exit !(n == want) }'
 }
@@ -110,7 +110,7 @@ until_ok 180 busy || ok=0
 sleep 5                                      # starting is hard work, too
 for h in 1 2 3; do v --host $view clear lab$h; done
 until_ok 60 all_fine || ok=0
-./vmm --host $view hosts >"$work/out" 2>&1
+./vmostafa --host $view hosts >"$work/out" 2>&1
 if [ "$ok" -eq 1 ]; then
     pass "three healthy hosts with $(echo $vms | wc -w) working VMs"
 else
@@ -124,13 +124,13 @@ ok=1
 on lab2 run --name part --no-net --mem 32M --kernel build/testos.bin \
     --cpu 40 --cmd "cpu_burn 1000000"
 sleep 4
-status() { ./vmm --host lab2 show part --json 2>/dev/null | tr -d '\n'; }
+status() { ./vmostafa --host lab2 show part --json 2>/dev/null | tr -d '\n'; }
 cpu0=$(status | number cpu_ms)
 time0=$(date +%s%3N)
 sum=0
 for _ in 1 2 3 4 5; do
     sleep 1.6
-    run=$(./vmm --host $view why lab2 --raw | awk '$1 == "V" && $3 == "part" { print $7 }')
+    run=$(./vmostafa --host $view why lab2 --raw | awk '$1 == "V" && $3 == "part" { print $7 }')
     sum=$((sum + ${run:-0}))
 done
 cpu1=$(status | number cpu_ms)
@@ -149,7 +149,7 @@ sleep 10
 t1=$(ticks)
 cost=$(awk -v t=$((t1 - t0)) -v hz="$(getconf CLK_TCK)" \
     'BEGIN { printf "%.2f", t * 100 / hz / 10 }')
-missed=$(./vmm --host $view why lab2 --raw | awk '$1 == "H" { print $14 / 10 }')
+missed=$(./vmostafa --host $view why lab2 --raw | awk '$1 == "H" { print $14 / 10 }')
 awk -v c="$cost" -v m="$missed" -v l="${loose:-0}" \
     'BEGIN { exit !(c <= 2 + l * 18 && m <= 1 + l * 9) }' || ok=0
 on lab2 stop part --force
@@ -231,7 +231,7 @@ episode() {                                  # episode FAULT VM
         until_ok 240 away || { wrong=$((wrong + 1)); echo "      $fault: $vm did not leave $host"; }
     else
         seen_of[$fault]="${seen_of[$fault]:-} -"
-        ./vmm --host $view why "$host" | sed 's/^/      /'
+        ./vmostafa --host $view why "$host" | sed 's/^/      /'
     fi
     for h in lab1 lab2 lab3; do
         [ "$h" = "$host" ] || [ "$(count "$from" marked $h)" -eq 0 ] ||
@@ -325,7 +325,7 @@ moves=$(count "$from" move)
 on "$host" limit tight 100
 limit=$code
 sleep 4
-run=$(./vmm --host $view why "$host" --raw | awk '$1 == "V" && $3 == "tight" { print $7 }')
+run=$(./vmostafa --host $view why "$host" --raw | awk '$1 == "V" && $3 == "tight" { print $7 }')
 on "$host" stop tight --force
 on "$host" delete tight --yes
 if [ $got -eq 0 ] && [ "$moves" -eq 0 ] && [ $limit -eq 0 ] &&
@@ -337,7 +337,7 @@ fi
 
 # --- The measuring process may die, too ---------------------------------------
 
-pkill -KILL -f "vmm host run --name lab3"
+pkill -KILL -f "vmostafa host run --name lab3"
 sleep 2
 measures() { v --host $view why lab3 --raw; grep -q "^H 2 " "$work/out"; }
 if until_ok 30 measures && until_ok 60 all_fine; then
@@ -347,14 +347,14 @@ else
 fi
 
 v --host $view mode off                       # nothing moves any more
-idle() { ! for h in 1 2 3; do ./vmm --host $view why lab$h; done | grep -q moving; }
+idle() { ! for h in 1 2 3; do ./vmostafa --host $view why lab$h; done | grep -q moving; }
 until_ok 60 idle
 ok=1
 for vm in $vms; do
     at=$(where "$vm")
-    ./vmm --host "${at:-lab1}" show "$vm" >"$work/out" 2>&1
+    ./vmostafa --host "${at:-lab1}" show "$vm" >"$work/out" 2>&1
     grep -q running "$work/out" || { ok=0; echo "      $vm does not run:"; tail -n 3 "$work/out"; }
-    ./vmm --host "${at:-lab1}" log "$vm" 2>/dev/null |
+    ./vmostafa --host "${at:-lab1}" log "$vm" 2>/dev/null |
         grep -iE "I/O error|panic|corrupt" && ok=0
 done
 v lab down

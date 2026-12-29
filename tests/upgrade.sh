@@ -9,7 +9,7 @@ PATH=$PATH:/usr/sbin:/sbin
 mkdir -p build
 work=$(mktemp -d "$PWD/build/upgrade.XXXXXX") || exit 1
 export VMM_HOME=$work/vms
-trap './vmm stop moved --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa stop moved --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 failed=0
 fail() {
     echo "FAIL  $1"
@@ -42,15 +42,15 @@ for version in "$@"; do
         fail "$version cannot save a VM"
         continue
     fi
-    if ./vmm restore "$work/saved.snap" --name moved >"$work/out" 2>&1; then
+    if ./vmostafa restore "$work/saved.snap" --name moved >"$work/out" 2>&1; then
         sleep 3
-        first=$(./vmm log moved | grep -oE '[0-9]+' | head -n 1)
+        first=$(./vmostafa log moved | grep -oE '[0-9]+' | head -n 1)
         # Not the last line: it may be only half written.
-        last=$(./vmm log moved | sed '$d' | grep -oE '[0-9]+' | tail -n 1)
-        ./vmm log moved >>"$work/out" 2>&1
+        last=$(./vmostafa log moved | sed '$d' | grep -oE '[0-9]+' | tail -n 1)
+        ./vmostafa log moved >>"$work/out" 2>&1
         if [ "${last:-0}" -gt "${before:-0}" ] &&
             [ "${first:-0}" -le $((before + 1)) ] &&
-            ! ./vmm log moved | grep -qiE "wrong|error"; then
+            ! ./vmostafa log moved | grep -qiE "wrong|error"; then
             echo "PASS  a VM saved with $version at $before went on, and is at $last"
         else
             fail "a VM from $version: saved at $before, then $first to $last"
@@ -60,8 +60,8 @@ for version in "$@"; do
     else
         fail "a VM from $version was refused without a clear reason"
     fi
-    ./vmm stop moved --force >/dev/null 2>&1
-    ./vmm delete moved --yes >/dev/null 2>&1
+    ./vmostafa stop moved --force >/dev/null 2>&1
+    ./vmostafa delete moved --yes >/dev/null 2>&1
 done
 [ $failed -eq 0 ] && echo "All upgrade tests passed."
 exit $failed

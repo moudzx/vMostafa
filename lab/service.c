@@ -86,7 +86,7 @@ struct host {
     char      name[16];
     int       net_fd, mount_fd;              /* its namespaces */
     pid_t     holder;                        /* keeps them alive */
-    pid_t     service;                       /* vmm host */
+    pid_t     service;                       /* vmostafa host */
     long long restart_ms;
     char      cpus[256];                     /* "" : no cores of its own */
     struct active faults[LAB_FAULTS];
@@ -283,7 +283,7 @@ bool lab_clean(void)
     dm_each(PREFIX, resume_layer);
     kill_group();
     dm_each(PREFIX, remove_layer);
-    unlink(LAB_SOCKET);                      /* last: "vmm lab down" waits */
+    unlink(LAB_SOCKET);                      /* last: "vmostafa lab down" waits */
     return dm_each(PREFIX, NULL) == 0 && access(GROUP, F_OK) != 0;
 }
 
@@ -868,9 +868,9 @@ static void run_program(struct request *r)
         close_range(3, ~0u, 0);
         const char *program = r->word[4];
         r->word[r->count] = NULL;
-        execvp(strcmp(program, "vmm") == 0 ? lab.program : program,
+        execvp(strcmp(program, "vmostafa") == 0 ? lab.program : program,
                (char *const *)&r->word[4]);
-        fprintf(stderr, "vmm: cannot run '%s': %s\n", program,
+        fprintf(stderr, "vmostafa: cannot run '%s': %s\n", program,
                 strerror(errno));
         _exit(127);
     }
@@ -905,7 +905,7 @@ static void do_inject(struct request *r)
         if (strcmp(lab_faults[type].name, r->word[2]) == 0)
             break;
     if (r->count != 6 || type == LAB_FAULTS) {
-        answer(r->fd, EXIT_USAGE, "there is no such fault. See: vmm fault");
+        answer(r->fd, EXIT_USAGE, "there is no such fault. See: vmostafa fault");
         return;
     }
     const struct lab_fault_type *t = &lab_faults[type];
@@ -1160,10 +1160,10 @@ static void start_service(struct host *h)
     snprintf(controller, sizeof controller, NET_PREFIX "%u:" PORT,
              lab.controller + 1);
     if (h == &hosts[0])
-        execl(lab.program, "vmm", "controller", "run", "--listen",
+        execl(lab.program, "vmostafa", "controller", "run", "--listen",
               controller, (char *)NULL);
     else
-        execl(lab.program, "vmm", "host", "run", "--name", h->name,
+        execl(lab.program, "vmostafa", "host", "run", "--name", h->name,
               "--controller", controller, "--listen", address,
               "--mem", memory, (char *)NULL);
     _exit(127);

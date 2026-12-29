@@ -7,7 +7,7 @@ PATH=$PATH:/usr/sbin:/sbin
 
 minutes=${1:-60}
 seed=${2:-$RANDOM}
-run="./build/vmm-run-checked --kernel build/testos.bin --timeout 120"
+run="./build/vmostafa-run-checked --kernel build/testos.bin --timeout 120"
 
 # attack NAME COMMAND [OPTIONS...]: until the time is over
 attack() {
@@ -35,9 +35,9 @@ attack_restore() {
     work=$(mktemp -d "$PWD/build/fuzz.XXXXXX") || return 1
     truncate -s 8M "$work/disk"
     export VMM_HOME=$work/vms
-    if ./vmm run --name fuzz --no-net --kernel build/testos.bin --mem 16M \
+    if ./vmostafa run --name fuzz --no-net --kernel build/testos.bin --mem 16M \
         --disk "$work/disk" --cmd "counter 0 20" >/dev/null &&
-        sleep 1 && ./vmm snapshot fuzz "$work/good.snap" --stop >/dev/null &&
+        sleep 1 && ./vmostafa snapshot fuzz "$work/good.snap" --stop >/dev/null &&
         out=$(HOSTILE_SECONDS=$((minutes * 60)) bash tests/hostile.sh \
             "$work/good.snap" "$work/disk" "$seed" 2>&1); then
         echo "PASS  restore: $(echo "$out" | tail -n 1)"
@@ -52,7 +52,7 @@ attack_restore() {
 # This script starts itself again in a separate network, see below.
 if [ "${VMM_FUZZ_NET:-}" = 1 ]; then
     mount -t tmpfs none /run && ip link set lo up &&
-        ./vmm network up >/dev/null || exit 1
+        ./vmostafa network up >/dev/null || exit 1
     attack network net_abuse --net vmm-tap1,02:76:6d:00:00:0b
     exit
 fi

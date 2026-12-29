@@ -20,7 +20,7 @@ names=${VMS:-memory disk cpu server client files web pausing}
 has() { case " $names " in *" $1 "*) true ;; *) false ;; esac; }
 cleanup() {
     for vm in $names; do
-        ./vmm stop "$vm" --force >/dev/null 2>&1
+        ./vmostafa stop "$vm" --force >/dev/null 2>&1
     done
     rm -rf "$work"
 }
@@ -65,9 +65,9 @@ truncate -s 400M "$work/files.img"
 mkfs.ext4 -q -F -d "$work/files" "$work/files.img"
 truncate -s 256M "$work/raw.img"
 
-start() { ./vmm run --name "$@" >/dev/null || { complain "cannot start $1"; exit 1; }; }
+start() { ./vmostafa run --name "$@" >/dev/null || { complain "cannot start $1"; exit 1; }; }
 testos="--no-net --kernel build/testos.bin"
-address() { ./vmm show "$1" --json | sed -n 's/.*"address": "\([^"]*\)".*/\1/p'; }
+address() { ./vmostafa show "$1" --json | sed -n 's/.*"address": "\([^"]*\)".*/\1/p'; }
 for vm in $names; do
     case $vm in
     memory)  start memory $testos --mem 256M \
@@ -88,7 +88,7 @@ done
 
 # --- Watching --------------------------------------------------------------
 
-value() { ./vmm show "$1" --json | tr ',' '\n' | sed -n "s/.*\"$2\": \([0-9]*\).*/\1/p"; }
+value() { ./vmostafa show "$1" --json | tr ',' '\n' | sed -n "s/.*\"$2\": \([0-9]*\).*/\1/p"; }
 
 # Memory of the process in KB, without the memory of the guest. That is the
 # largest block by far, so leave out the largest.
@@ -103,9 +103,9 @@ progress() {
     case $1 in
     memory | cpu) value "$1" cpu_ms ;;
     disk)         value disk disk_written_bytes ;;
-    pausing)      ./vmm log pausing | grep -c '^count' ;;
+    pausing)      ./vmostafa log pausing | grep -c '^count' ;;
     server)       value server net_received_bytes ;;
-    *)            ./vmm log "$1" | grep -c '^progress' ;;
+    *)            ./vmostafa log "$1" | grep -c '^progress' ;;
     esac
 }
 for vm in $names; do
@@ -122,12 +122,12 @@ requests=0
 pauses=0
 while [ $SECONDS -lt "$end" ] && [ "$failed" = 0 ]; do
     if has pausing; then
-        ./vmm pause pausing >/dev/null
+        ./vmostafa pause pausing >/dev/null
         sleep 0.3
-        ./vmm resume pausing >/dev/null || complain "cannot resume a VM"
+        ./vmostafa resume pausing >/dev/null || complain "cannot resume a VM"
         pauses=$((pauses + 1))
     fi
-    if has web && { [ "$requests" -gt 0 ] || ./vmm log web | grep -q progress; }; then
+    if has web && { [ "$requests" -gt 0 ] || ./vmostafa log web | grep -q progress; }; then
         want=$(curl -s -m 20 --noproxy '*' "$website/sum")
         have=$(curl -s -m 20 --noproxy '*' "$website/data" | md5sum)
         [ -n "$want" ] && [ "$want" = "${have%% *}" ] ||
@@ -152,7 +152,7 @@ while [ $SECONDS -lt "$end" ] && [ "$failed" = 0 ]; do
             [ "$vm" = web ] || complain "'$vm' made no progress for a minute"
         fi
         last[$vm]=${now:-0}
-        ./vmm log "$vm" | grep -E "WRONG|PANIC|FAILED|Oops|BUG:" &&
+        ./vmostafa log "$vm" | grep -E "WRONG|PANIC|FAILED|Oops|BUG:" &&
             complain "'$vm' found an error"
         kill -0 "${pid[$vm]}" 2>/dev/null || complain "'$vm' has stopped"
     done
@@ -185,7 +185,7 @@ if [ "$failed" = 0 ]; then
 else
     for vm in $names; do
         echo "--- $vm"
-        ./vmm log "$vm" | tail -n 8
+        ./vmostafa log "$vm" | tail -n 8
         cat "$VMM_HOME/$vm/messages.log"
     done
 fi

@@ -1,12 +1,12 @@
 /*
- * vmm-gui: the dashboard in a window of its own.
+ * vmostafa-gui: the dashboard in a window of its own.
  *
- * It starts "vmm dashboard" on any free port, reads the address with the
+ * It starts "vmostafa dashboard" on any free port, reads the address with the
  * token from it, and shows that page. The page does all the work, so there is
  * nothing here that a browser would not show too. When the window closes, the
  * dashboard ends. VMs go on.
  *
- * vmm-gui --check loads the page without showing it, prints its title, and
+ * vmostafa-gui --check loads the page without showing it, prints its title, and
  * ends. The tests use it.
  */
 #include <gtk/gtk.h>
@@ -36,7 +36,7 @@ static void show_error(const char *text)
     if (closing)
         return;
     if (check) {
-        g_printerr("vmm-gui: %s\n", text);
+        g_printerr("vmostafa-gui: %s\n", text);
     } else {
         GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(window),
             GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "%s",
@@ -77,8 +77,8 @@ static void on_title(WebKitWebView *v, GParamSpec *what, gpointer data)
     if (!title || !*title)
         return;
     gtk_window_set_title(GTK_WINDOW(window), title);
-    /* It is only "vmm" until the page has got its first answer. */
-    if (check && g_str_has_suffix(title, " - vmm")) {
+    /* It is only "vMostafa" until the page has got its first answer. */
+    if (check && g_str_has_suffix(title, " - vMostafa")) {
         g_print("%s\n", title);
         result = 0;
         quit();
@@ -129,7 +129,7 @@ static void on_end(GObject *source, GAsyncResult *answer, gpointer data)
 {
     (void)data;
     g_subprocess_wait_finish(G_SUBPROCESS(source), answer, NULL);
-    show_error("vmm dashboard has ended. To see why, run it at the terminal.");
+    show_error("vmostafa dashboard has ended. To see why, run it at the terminal.");
 }
 
 /* If this program crashes, the dashboard does not stay behind. */
@@ -144,13 +144,13 @@ static char *find_vmm(void)
 {
     char *own = g_file_read_link("/proc/self/exe", NULL);
     char *folder = own ? g_path_get_dirname(own) : g_strdup(".");
-    char *path = g_build_filename(folder, "vmm", NULL);
+    char *path = g_build_filename(folder, "vmostafa", NULL);
     g_free(own);
     g_free(folder);
     if (g_file_test(path, G_FILE_TEST_IS_EXECUTABLE))
         return path;
     g_free(path);
-    return g_find_program_in_path("vmm");
+    return g_find_program_in_path("vmostafa");
 }
 
 static gboolean start_dashboard(void)
@@ -158,7 +158,7 @@ static gboolean start_dashboard(void)
     GError *error = NULL;
     char *vmm = find_vmm();
     if (!vmm) {
-        show_error("vmm is missing. It belongs next to this program.");
+        show_error("vmostafa is missing. It belongs next to this program.");
         return FALSE;
     }
     GSubprocessLauncher *launcher =
@@ -217,7 +217,7 @@ static void on_activate(GtkApplication *app, gpointer data)
                      NULL);
 
     window = gtk_application_window_new(app);
-    gtk_window_set_title(GTK_WINDOW(window), "vmm");
+    gtk_window_set_title(GTK_WINDOW(window), "vMostafa");
     gtk_window_set_icon_name(GTK_WINDOW(window), "vmm");
     gtk_window_set_default_size(GTK_WINDOW(window), 1180, 820);
     gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
@@ -234,11 +234,11 @@ int main(int argc, char **argv)
 {
     check = argc == 2 && strcmp(argv[1], "--check") == 0;
     if (argc > 1 && !check) {
-        g_printerr("usage: vmm-gui [--check]\n");
+        g_printerr("usage: vmostafa-gui [--check]\n");
         return 2;
     }
     g_set_prgname("vmm");                /* belongs to vmm.desktop */
-    g_set_application_name("vmm");
+    g_set_application_name("vMostafa");
     /* With other VMs than usual, it is another program. */
     gboolean alone = check || g_getenv("VMM_HOME");
     GtkApplication *app = gtk_application_new("org.vmm.Gui",

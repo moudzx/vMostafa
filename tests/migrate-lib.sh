@@ -2,7 +2,7 @@
 # cluster with the hosts A and B, each with a folder of its own.
 export VMM_CONTROLLER_HOME=$work/controller
 port=$((20000 + RANDOM % 10000))
-vmm=${VMM:-./vmm}
+vmm=${VMM:-./vmostafa}
 A() { VMM_HOME=$work/A $vmm "$@"; }
 B() { VMM_HOME=$work/B $vmm "$@"; }
 # on HOST ARGUMENTS...: run vmm there, keep its output and exit code
@@ -20,12 +20,12 @@ cluster_up() {
 cleanup() {
     for host in A B C; do
         for vm in "$work/$host"/*/; do
-            VMM_HOME=$work/$host ./vmm stop "$(basename "$vm")" --force \
+            VMM_HOME=$work/$host ./vmostafa stop "$(basename "$vm")" --force \
                 >/dev/null 2>&1
         done
-        VMM_HOME=$work/$host ./vmm host stop >/dev/null 2>&1
+        VMM_HOME=$work/$host ./vmostafa host stop >/dev/null 2>&1
     done
-    ./vmm controller stop >/dev/null 2>&1
+    ./vmostafa controller stop >/dev/null 2>&1
     rm -rf "${work:?}"
 }
 fail() {

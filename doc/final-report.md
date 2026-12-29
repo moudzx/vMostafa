@@ -1,14 +1,19 @@
-# Final report for v1.0
+# vMostafa: Final report for v1.0
 
 What did this project promise, what does it do, and what is missing? The
 promises are the requirements and tests in the
-[design document](design-document.pdf), which was written before the code.
+[design document](design-document.pdf), which was written before the code. There,
+the project and its command still have their old name, "vmm".
 
 All numbers come from one laptop (13th Gen Intel Core i7-13620H, Linux 6.8).
-Most of them were measured in the night of 28 December 2026, in three hours, with
-the version that became v1.0. The tests of milestones 1 to 3 ran some hours
-earlier. Since then, only the window was added, and nothing in the process of a VM
-changed.
+Most of them were measured in the night of 28 December 2026, in three hours. The
+tests of milestones 1 to 3 ran some hours earlier.
+
+**What was added after that night:** a form that sets up a complete lab, a
+controller that can run on a host of the lab, faults that begin later, and the
+new name. In the process of a VM, only its name in the messages changed. On 29
+December, `make test`, `make test-lab` and the tests of the form passed with the
+final version. The long tests were not repeated.
 
 ## In short
 
@@ -44,7 +49,7 @@ changed.
 The same kernel, disk image, memory and processor. 30 rounds in random order, the
 median of each. QEMU 8.2.2 was tuned with direct I/O and `io_uring`.
 
-| | vmm | QEMU | QEMU microvm |
+| | vMostafa | QEMU | QEMU microvm |
 |---|---|---|---|
 | Random reads, 4 KB (per second) | 74,050 | 74,676 | 73,602 |
 | Random writes, 4 KB (per second) | 179,862 | 168,264 | 156,913 |
@@ -58,10 +63,10 @@ median of each. QEMU 8.2.2 was tuned with direct I/O and `io_uring`.
 **How to read this fairly:**
 
 - With help from the kernel of the host (`vhost`), QEMU's network is faster:
-  up to 5,278 and 5,643 MB/s. `vmm` does not use that help.
+  up to 5,278 and 5,643 MB/s. `vmostafa` does not use that help.
 - Most differences of the disk are smaller than the spread between rounds. So
-  `vmm` is about as fast as QEMU, not faster.
-- `vmm` is small because it does much less. QEMU supports other processors,
+  `vmostafa` is about as fast as QEMU, not faster.
+- `vmostafa` is small because it does much less. QEMU supports other processors,
   Windows, graphics, USB, many disks and formats, and several processors per VM.
 
 Before the tests, the design document predicted: a win at the start and in
@@ -89,7 +94,7 @@ Nginx and PostgreSQL. It was tested with runs that it had never seen:
 So the rules decide, and the model tells you how much each VM suffers. For an
 app that it does not know, its numbers can be very wrong. The design document
 wanted the model to win at the first question, and it did not. Details are in
-[milestone 10](m10-model.md).
+[milestone 10](milestones.md#milestone-10-how-slow-is-a-vm).
 
 ## Every test of the design
 
@@ -170,6 +175,8 @@ host that has died completely.
 
 ```bash
 make test                          # about 20 minutes
+make test-lab                      # the lab, needs sudo
+bash tests/labsetup.sh             # the form for a lab, needs sudo
 HOURS=8 bash tests/overnight.sh    # the long tests. HOURS=3 was used here
 make compare                       # only QEMU
 ```

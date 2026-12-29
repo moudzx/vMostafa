@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vmm</title>
+<title>vMostafa</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -393,7 +393,7 @@ async function ask(path, body) {
   if (!r.ok) throw Object.assign(new Error(data.error), { status: r.status });
   return data;
 }
-const clean = text => text.replace(/^vmm: /gm, "").replace(/\.$/, "");
+const clean = text => text.replace(/^vmostafa: /gm, "").replace(/\.$/, "");
 const mine = new Set(), closed = new Set();   // jobs of this page
 // Returns "" when it is done or goes on in the background, or why not.
 async function command(body) {
@@ -626,7 +626,7 @@ function showHost(name, address, online, health, why, managed) {
   say(c.heal, ill.length ? "Heal" : "Keep it healthy");
 }
 
-// "vmm lab status" is a table for people
+// "vmostafa lab status" is a table for people
 const labLine = host => (last.lab || "").split("\n").find(l =>
   l.startsWith(host + " ")) || "";
 function plannedFor(host) {
@@ -665,7 +665,7 @@ function showOwn(vms, title) {
   say(own.title, title);
   say(own.net, last.network ? "The network for VMs is ready"
     : "The network for VMs is not ready, so they start without it. At the " +
-      "terminal: sudo vmm network up");
+      "terminal: sudo vmostafa network up");
   showRows(own, vms.map(v => {
     const old = before[v.name];
     let cpu = "–";
@@ -710,11 +710,11 @@ function show(state) {
     say($("title"), own_vms.length === 0 ? "No VMs yet"
       : on === 0 ? "No VM is running" : `${plural(on, "VM")} running`);
     say($("below"), `${plural(own_vms.length, "VM")} on this computer.`);
-    document.title = $("title").textContent + " - vmm";
+    document.title = $("title").textContent + " - vMostafa";
     notice(message);
   } else {
     say($("title"), "No connection");
-    document.title = "No connection - vmm";
+    document.title = "No connection - vMostafa";
     notice("The controller does not answer. What you see about hosts is old.");
   }
   if (state.kind === "alone" || (own_vms.length && !cards[state.name]))
@@ -750,7 +750,7 @@ function showCluster(state) {
     state.mode.model > 1 ? "The rules and the model decide."
     : state.mode.model ? "The rules decide. The model estimates how slow VMs are."
     : "The rules decide."));
-  document.title = (bad.length ? "▲ " : "") + $("title").textContent + " - vmm";
+  document.title = (bad.length ? "▲ " : "") + $("title").textContent + " - vMostafa";
   $("modes").hidden = $("past").hidden = false;
   const radio = document.querySelector(`[value="${state.mode.mode}"]`);
   if (radio) radio.checked = true;
@@ -917,7 +917,7 @@ function createFields() {
     .map(i => { const o = make("option"); o.value = i; return o; }));
   say($("c-hint"), !lab && $("c-net").checked && !last.network
     ? "The network is not ready, so the VM starts without it. At the " +
-      "terminal: sudo vmm network up" : "");
+      "terminal: sudo vmostafa network up" : "");
 }
 $("new").onclick = () => {
   $("c-name").value = freeName("vm");
@@ -982,7 +982,7 @@ function labRows() {
   const n = Number($("l-count").value);
   return hostRows.slice(0, Number.isInteger(n) && n > 0 ? Math.min(n, 8) : 1);
 }
-// Every option as a text, as "vmm lab setup" wants it. What is wrong with it is
+// Every option as a text, as "vmostafa lab setup" wants it. What is wrong with it is
 // only decided there.
 function labPlan() {
   const rows = labRows(), memory = wholeOrText($("l-memory"));
@@ -1501,14 +1501,14 @@ async function update(now) {
   try { show(await ask("/api/state")); }
   catch (e) {
     say($("title"), "No connection");
-    document.title = "No connection - vmm";
+    document.title = "No connection - vMostafa";
     if (e.status === 401) {
       notice("This address is not valid any more. Copy the new one from the " +
-        "terminal where vmm dashboard runs.");
+        "terminal where vmostafa dashboard runs.");
       next = 0;
     } else {
       notice(e.status ? e.message[0].toUpperCase() + e.message.slice(1) + "."
-        : "vmm dashboard does not answer. Does it still run? What you see " +
+        : "vmostafa dashboard does not answer. Does it still run? What you see " +
           "below is old.");
       next = 2000;
     }

@@ -137,7 +137,7 @@ int saved_read_start(struct saved_reader *r, int fd)
         return -1;
     }
     if (h.version != SAVED_VERSION) {
-        r->error = "the file is from another version of vmm";
+        r->error = "the file is from another version of vmostafa";
         return -1;
     }
     return 0;
@@ -159,7 +159,7 @@ int saved_next(struct saved_reader *r)
         r->headers_crc = crc32c(r->headers_crc, s, sizeof *s);
     }
     if (s->version != 1 && (s->flags & SAVED_REQUIRED)) {
-        r->error = "the file is from a newer version of vmm";
+        r->error = "the file is from a newer version of vmostafa";
         return -1;
     }
     r->left = s->length;

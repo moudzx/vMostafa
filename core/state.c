@@ -788,7 +788,7 @@ static int load_file(struct vm *vm, struct saved_reader *r,
         }
         if (type < SAVED_CONFIG || type > SAVED_DEVICE) {
             if (r->section.flags & SAVED_REQUIRED)
-                return refuse("the file is from a newer version of vmm");
+                return refuse("the file is from a newer version of vmostafa");
             if (saved_skip(r) < 0)
                 return refuse(r->error);
             continue;

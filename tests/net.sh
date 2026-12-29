@@ -15,7 +15,7 @@ outside=
 server=
 cleanup() {
     for vm in "$VMM_HOME"/*/; do
-        ./vmm stop "$(basename "$vm")" --force >/dev/null 2>&1
+        ./vmostafa stop "$(basename "$vm")" --force >/dev/null 2>&1
     done
     [ -n "$server" ] && kill "$server" 2>/dev/null
     [ -n "$outside" ] && kill "$outside" 2>/dev/null
@@ -32,20 +32,20 @@ fail() {
     # print the registers of the guest, and ends it.
     for vm in "$VMM_HOME"/*/; do
         vm=$(basename "$vm")
-        pid=$(./vmm show "$vm" --json 2>/dev/null | tr ',' '\n' |
+        pid=$(./vmostafa show "$vm" --json 2>/dev/null | tr ',' '\n' |
               sed -n 's/.*"pid": //p')
         echo "      --- $vm"
-        ./vmm show "$vm" 2>&1 | sed 's/^/      /'
+        ./vmostafa show "$vm" 2>&1 | sed 's/^/      /'
         [ -n "$pid" ] && kill -ALRM "$pid" && sleep 1
         sed 's/^/      /' "$VMM_HOME/$vm/messages.log" 2>/dev/null
-        ./vmm log "$vm" 2>/dev/null | tail -n 5 | sed 's/^/      /'
+        ./vmostafa log "$vm" 2>/dev/null | tail -n 5 | sed 's/^/      /'
     done
     failed=1
 }
-v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+v() { ./vmostafa "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
 wait_for() {
     for _ in $(seq 600); do
-        ./vmm log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
+        ./vmostafa log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
         sleep 0.1
     done
     return 1
@@ -61,15 +61,15 @@ if [ "$up" -eq 0 ] && [ "$again" -eq 0 ] && grep -q "is up" "$work/out" &&
     ip addr show vmm0 | grep -q "10.77.0.1/24"; then
     pass "the network can be started"
 else
-    ./vmm network up
-    fail "vmm network up"
+    ./vmostafa network up
+    fail "vmostafa network up"
     exit 1
 fi
 
 # --- Our own driver, and a hostile one -------------------------------------
 
 mac=02:76:6d:00:00:0b
-timeout 300 ./vmm-run --kernel build/testos.bin --net "vmm-tap1,$mac" \
+timeout 300 ./vmostafa-run --kernel build/testos.bin --net "vmm-tap1,$mac" \
     --cmd "net_check 3000" >"$work/out" 2>&1
 if [ $? -eq 0 ]; then
     pass "3,000 packets of all sizes, none lost or wrong"
@@ -78,7 +78,7 @@ else
 fi
 good=0
 for seed in $(seq "$SEEDS"); do
-    ./vmm-run --kernel build/testos.bin --timeout 600 --net "vmm-tap1,$mac" \
+    ./vmostafa-run --kernel build/testos.bin --timeout 600 --net "vmm-tap1,$mac" \
         --cmd "net_abuse $seed 200" >"$work/out" 2>&1 || break
     good=$((good + 1))
 done
@@ -131,7 +131,7 @@ if [ "$code" -eq 0 ] && grep -q "10.77.0.11" "$work/out" &&
         fail "transfers between VM and host"
     fi
 else
-    ./vmm log server | tail -n 20
+    ./vmostafa log server | tail -n 20
     fail "a Linux VM with a network"
 fi
 
@@ -153,7 +153,7 @@ v run --name client --disk "$work/tools.img,ro" --cmd "vmm.run=/disk/client.sh"
 if wait_for client "client is happy"; then
     pass "a VM reaches another VM, the host and the internet"
 else
-    ./vmm log client >"$work/out"
+    ./vmostafa log client >"$work/out"
     fail "a VM reaches another VM, the host and the internet"
 fi
 if grep -q "connection from 198.51.100.1" "$work/internet" &&
@@ -166,9 +166,9 @@ fi
 # --- Pause, crash, and taking the network down -----------------------------
 
 : >"$work/out"
-./vmm pause server >/dev/null
+./vmostafa pause server >/dev/null
 check udp 10.77.0.11 5000 3 && paused=answered || paused=silent
-./vmm resume server >/dev/null
+./vmostafa resume server >/dev/null
 sleep 1
 if [ "$paused" = silent ] && check udp 10.77.0.11 5000 1000; then
     pass "the network of a paused VM continues after it is resumed"
@@ -188,7 +188,7 @@ if [ "$counted" -eq 1 ] && [ "$refused" -eq 4 ] && [ "$code" -eq 0 ] && ! ip lin
     ! iptables -S | grep -q vmm0 && ! iptables -t nat -S | grep -q vmm0; then
     pass "taking the network down leaves nothing behind"
 else
-    fail "vmm network down (exit codes $refused, $code)"
+    fail "vmostafa network down (exit codes $refused, $code)"
 fi
 v start server
 if [ "$code" -eq 0 ] && grep -q "network is not ready" "$work/out"; then

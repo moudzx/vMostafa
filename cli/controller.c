@@ -335,7 +335,7 @@ static void do_register(FILE *f, const struct question *q)
     struct vm *v = find_name(q->name);
     if (!v && automation_refuses(q->host)) {
         refuse(f, "this host is marked as sick, so it gets no VMs. If it is "
-                  "healthy again, run: vmm clear HOST");
+                  "healthy again, run: vmostafa clear HOST");
         return;
     }
     if (v) {
@@ -382,7 +382,7 @@ static void do_begin(FILE *f, const struct question *q, struct vm *v)
     }
     if (automation_refuses(q->to)) {
         refuse(f, "the other host is marked as sick, so it gets no VMs. If it "
-                  "is healthy again, run: vmm clear HOST");
+                  "is healthy again, run: vmostafa clear HOST");
         return;
     }
     cancel_moves(v->id);

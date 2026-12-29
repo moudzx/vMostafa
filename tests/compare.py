@@ -88,7 +88,7 @@ def cores():
 def command_line(kind, tools, disk, network):
     """How to start one VM. "tools" and "disk" may be None."""
     if kind == "vmm":
-        command = ["./vmm-run", "--kernel", KERNEL, "--initrd", INITRD,
+        command = ["./vmostafa-run", "--kernel", KERNEL, "--initrd", INITRD,
                    "--mem", "%dM" % MEMORY_MB]
         if tools:
             command += ["--disk", tools + ",ro", "--disk", disk]

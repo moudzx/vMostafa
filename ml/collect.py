@@ -55,7 +55,7 @@ if SPEED < 1:
 
 
 def vmm(*words, timeout=300, check=True):
-    r = subprocess.run(["./vmm", *words], stdin=subprocess.DEVNULL,
+    r = subprocess.run(["./vmostafa", *words], stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, timeout=timeout)
     if check and r.returncode:
@@ -137,7 +137,7 @@ class Load:
     def __init__(self, path):
         self.path = path
         self.process = subprocess.Popen(
-            ["./vmm", "lab", "exec", "switch",
+            ["./vmostafa", "lab", "exec", "switch",
              os.path.abspath("build/load"), os.path.abspath(path)],
             stdin=subprocess.PIPE, text=True)
         for vm, (app, _host) in APPS.items():

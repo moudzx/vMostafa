@@ -50,7 +50,7 @@ static bool run(const char *input, bool quiet, const char *const *argv)
         /* We are root here, so do not trust the user's PATH. */
         setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
         execvp(argv[0], (char *const *)argv);
-        fprintf(stderr, "vmm: cannot run '%s': %s\n", argv[0],
+        fprintf(stderr, "vmostafa: cannot run '%s': %s\n", argv[0],
                 strerror(errno));
         _exit(127);
     }
@@ -301,7 +301,7 @@ int command_network(int argc, char **argv)
         for (unsigned i = 1; i <= MOST_TAPS; i++)
             vms += tap_is_used(i);
         if (!network_is_up(1))
-            puts("The network is down. To start it: sudo vmm network up");
+            puts("The network is down. To start it: sudo vmostafa network up");
         else
             printf("The network is up, and %u of %u addresses are in use\n",
                    vms, MOST_VMS);
@@ -312,6 +312,6 @@ int command_network(int argc, char **argv)
         return EXIT_USAGE;
     if (geteuid() != 0)
         return fail(EXIT_FAILED, "this needs root rights. Run: "
-                                 "sudo vmm network %s", argv[1]);
+                                 "sudo vmostafa network %s", argv[1]);
     return up ? network_up() : network_down(force);
 }

@@ -12,13 +12,13 @@ if [ "$(id -u)" -ne 0 ]; then
     exec sudo --preserve-env=TIMES,SECONDS_EACH,LOOSE bash "$0"
 fi
 if [ -e /sys/fs/cgroup/vmm-lab ]; then
-    echo "FAIL  a lab is running. First: ./vmm lab down"
+    echo "FAIL  a lab is running. First: ./vmostafa lab down"
     exit 1
 fi
 work=$(mktemp -d "$PWD/build/m8.XXXXXX") || exit 1
 [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:$SUDO_GID" "$work"
 export VMM_LAB_HOME=$work/lab
-trap './vmm lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa lab down --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 each=${SECONDS_EACH:-3}
 loose=${LOOSE:-}
 failed=0
@@ -29,8 +29,8 @@ fail() {
     [ -s /run/vmm-lab/log ] && tail -n 8 /run/vmm-lab/log | sed 's/^/      lab: /'
     failed=1
 }
-v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
-on() { ./vmm --host "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+v() { ./vmostafa "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+on() { ./vmostafa --host "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
 # near VALUE WANTED PERCENT ABSOLUTE: is it close enough?
 near() {
     [[ $1 =~ ^-?[0-9.]+$ && $2 =~ ^-?[0-9.]+$ ]] || return 1
@@ -67,11 +67,11 @@ for i in $(seq "${TIMES:-20}"); do
         [ "$code" -eq 0 ] || { ok=0; break; }
     else
         # Killed at some moment: while it starts, or while a disk stands.
-        ./vmm lab up >"$work/out" 2>&1 &
+        ./vmostafa lab up >"$work/out" 2>&1 &
         sleep "$((RANDOM % 3)).$((RANDOM % 10))"
-        ./vmm fault inject all disk-stall severe >/dev/null 2>&1
-        ./vmm fault inject lab1 cpu severe >/dev/null 2>&1
-        pids=$(pgrep -f "vmm lab up")
+        ./vmostafa fault inject all disk-stall severe >/dev/null 2>&1
+        ./vmostafa fault inject lab1 cpu severe >/dev/null 2>&1
+        pids=$(pgrep -f "vmostafa lab up")
         case $((RANDOM % 3)) in
         0) kill -KILL $pids 2>/dev/null ;;                      # both
         1) kill -KILL $(echo "$pids" | head -n 1) 2>/dev/null ;; # the parent
@@ -121,7 +121,7 @@ no() {                                       # no CODE ARGUMENTS...
     v "$@"
     [ "$code" -eq "$want" ] && [ -s "$work/out" ] && return
     refused=0
-    echo "      exit code $code instead of $want: vmm $*"
+    echo "      exit code $code instead of $want: vmostafa $*"
 }
 no 4 lab up
 no 2 lab up --hosts 0
@@ -138,7 +138,7 @@ no 2 lab disk "a b" --size 16M
 no 2 lab disk two --size 0M
 no 3 lab disk two --remove
 no 1 lab disk two --image /nowhere
-setpriv --reuid 65534 --regid 65534 --clear-groups ./vmm fault clear \
+setpriv --reuid 65534 --regid 65534 --clear-groups ./vmostafa fault clear \
     >"$work/out" 2>&1 && { refused=0; echo "      a stranger was let in"; }
 if [ "$refused" -eq 1 ]; then
     pass "15 wrong commands and a stranger are refused"
@@ -149,13 +149,13 @@ fi
 # --- T4.2: is each fault as strong as it says? ------------------------------
 
 disk=$VMM_LAB_HOME/disks/one
-./vmm lab exec switch build/netcheck server 5000 >/dev/null 2>&1 &
+./vmostafa lab exec switch build/netcheck server 5000 >/dev/null 2>&1 &
 sleep 0.5
 probe() {                                    # probe HOST KIND: some numbers
     case $2 in
-    disk) ./vmm lab exec "$1" build/labprobe disk "$disk" "${3:-$each}" ;;
-    cpu) ./vmm lab exec "$1" build/labprobe cpu "$each" 2 ;;
-    net) ./vmm lab exec "$1" build/labprobe net 10.77.0.1 5000 "${3:-2000}" ;;
+    disk) ./vmostafa lab exec "$1" build/labprobe disk "$disk" "${3:-$each}" ;;
+    cpu) ./vmostafa lab exec "$1" build/labprobe cpu "$each" 2 ;;
+    net) ./vmostafa lab exec "$1" build/labprobe net 10.77.0.1 5000 "${3:-2000}" ;;
     esac 2>>"$work/out"
 }
 : >"$work/out"
@@ -245,7 +245,7 @@ fi
 
 # Memory can only be taken when Linux may move it to swap space.
 if [ "$(awk '/SwapFree/ { print $2 }' /proc/meminfo)" -gt 200000 ]; then
-    ./vmm lab exec lab2 build/labprobe use 200 >"$work/use" 2>&1 &
+    ./vmostafa lab exec lab2 build/labprobe use 200 >"$work/use" 2>&1 &
     for _ in $(seq 50); do grep -q ready "$work/use" && break; sleep 0.1; done
     group=/sys/fs/cgroup/vmm-lab/lab2
     before=$(cat $group/memory.current)
@@ -302,7 +302,7 @@ for i in $(seq 9); do
     v fault inject lab$at disk-delay mild    # the VM leaves a sick host
     on lab$at migrate data --to lab$to --pause 1000
     if [ "$code" -ne 0 ]; then
-        ./vmm --host lab$at log data 2>/dev/null | grep -q "^io_verify" || ok=0
+        ./vmostafa --host lab$at log data 2>/dev/null | grep -q "^io_verify" || ok=0
         break
     fi
     v fault clear
@@ -310,15 +310,15 @@ for i in $(seq 9); do
 done
 v fault clear
 for _ in $(seq 600); do
-    ./vmm --host lab$at log data 2>/dev/null | grep -q "^io_verify" && break
+    ./vmostafa --host lab$at log data 2>/dev/null | grep -q "^io_verify" && break
     sleep 0.2
 done
-./vmm --host lab$at log data >"$work/out" 2>&1
+./vmostafa --host lab$at log data >"$work/out" 2>&1
 grep -q " 0 errors, 0 wrong blocks" "$work/out" || ok=0
 if [ "$ok" -eq 1 ]; then
     pass "a VM left a sick host $((i - 1 + (code == 0))) times, every block on its disk is correct"
 else
-    ./vmm --host lab$at show data >>"$work/out" 2>&1
+    ./vmostafa --host lab$at show data >>"$work/out" 2>&1
     fail "a VM that moves in the lab"
 fi
 
@@ -326,10 +326,10 @@ ok=1
 on lab2 run --name net --mem 64M
 [ "$code" -eq 0 ] || ok=0
 for _ in $(seq 20); do
-    ./vmm lab exec switch ping -c 1 -W 1 10.77.0.12 >"$work/out" 2>&1 && break
+    ./vmostafa lab exec switch ping -c 1 -W 1 10.77.0.12 >"$work/out" 2>&1 && break
 done
-./vmm lab exec switch ping -c 3 -W 1 10.77.0.12 >"$work/out" 2>&1 || ok=0
-pkill -KILL -f "vmm controller run"          # it is started again by itself
+./vmostafa lab exec switch ping -c 3 -W 1 10.77.0.12 >"$work/out" 2>&1 || ok=0
+pkill -KILL -f "vmostafa controller run"          # it is started again by itself
 sleep 1
 for _ in $(seq 50); do
     on lab2 migrate net --to lab3
@@ -337,7 +337,7 @@ for _ in $(seq 50); do
     sleep 0.2
 done
 [ "$code" -eq 0 ] || ok=0
-./vmm lab exec switch ping -c 3 -W 1 10.77.0.12 >"$work/out" 2>&1 || ok=0
+./vmostafa lab exec switch ping -c 3 -W 1 10.77.0.12 >"$work/out" 2>&1 || ok=0
 if [ "$ok" -eq 1 ]; then
     pass "VMs answer over the switch, and a killed controller comes back"
 else

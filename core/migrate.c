@@ -382,7 +382,7 @@ static const char *say_hello(struct leaving *l, const struct cluster *cluster,
     if (plain < 0) {
         secure_free(secure);
         close(fd);
-        return "the other host has another key, or another version of vmm";
+        return "the other host has another key, or another version of vmostafa";
     }
     fd = plain;
     struct timeval limit = { .tv_sec = 5 };
@@ -520,7 +520,7 @@ const char *migrate_out(struct vm *vm, const struct migrate_request *request,
     l.stream.fd = -1;
     fault_role("source");
     if (!cluster_load(request->cluster, &cluster))
-        return "this host has no cluster. Run: vmm host start";
+        return "this host has no cluster. Run: vmostafa host start";
     int answer;
     for (long long again = 1; ; sleep_ms(200)) {
         answer = cluster_ask(&cluster, &q, reply, sizeof reply);

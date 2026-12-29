@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run a test in a network of its own, where "vmm network up" is already done.
+# Run a test in a network of its own, where "vmostafa network up" is already done.
 # So it never touches the real network. Usage: own-network.sh COMMAND...
 # Some systems allow this only for root. Then sudo asks for the password.
 cd "$(dirname "$0")/.." || exit 1
@@ -8,7 +8,7 @@ PATH=$PATH:/usr/sbin:/sbin
 if [ "${1:-}" = --inside ]; then
     shift
     mount -t tmpfs none /run && ip link set lo up &&
-        ./vmm network up >/dev/null || exit 1
+        ./vmostafa network up >/dev/null || exit 1
     "$@"
     code=$?
     # Files that root created here should belong to the user.

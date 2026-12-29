@@ -18,7 +18,7 @@ import tempfile
 import time
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
-VMM = os.path.abspath(os.environ.get("VMM", "./vmm"))
+VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 SHOTS = os.environ.get("SHOTS")
 SLOW = 6 if os.environ.get("LOOSE") else 1
 REAL = "--lab" in sys.argv

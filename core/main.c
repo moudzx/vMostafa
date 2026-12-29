@@ -1,5 +1,5 @@
 /*
- * vmm-run: runs one virtual machine.
+ * vmostafa-run: runs one virtual machine.
  *
  * Exit code: 0 the guest passed, 1 something failed, 2 wrong usage
  */
@@ -44,7 +44,7 @@ static int usage(const char *program)
         "  --cpu PERCENT      most CPU time of one core, 1 to 100 (default 100)\n"
         "  --cmd TEXT         command line for the guest\n"
         "  --timeout SECONDS  stop the guest after this time (default: never)\n"
-        "  --control FOLDER   run in the background, controlled by 'vmm'\n"
+        "  --control FOLDER   run in the background, controlled by 'vmostafa'\n"
         "\n"
         "While Linux runs in a terminal, press Ctrl-A, then X, to stop it.\n",
         program, program, program);

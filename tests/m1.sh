@@ -10,7 +10,7 @@ failed=0
 check() {
     local name=$1 code=$2 text=$3 message=$4 got
     shift 4
-    ./vmm-run "$@" >"$out" 2>"$err"
+    ./vmostafa-run "$@" >"$out" 2>"$err"
     got=$?
     if [ "$got" -eq "$code" ] && [ "$(cat "$out")" = "$text" ] &&
        grep -qF -- "$message" "$err"; then
@@ -30,7 +30,7 @@ check "wrong usage is refused"        2 ""  "usage:"                          no
 
 good=0
 for _ in $(seq 100); do
-    [ "$(./vmm-run hello 2>/dev/null)" = "A" ] && good=$((good + 1))
+    [ "$(./vmostafa-run hello 2>/dev/null)" = "A" ] && good=$((good + 1))
 done
 if [ "$good" -eq 100 ]; then
     echo "PASS  100 runs in a row"

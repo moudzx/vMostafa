@@ -162,7 +162,7 @@ int stream_receive(struct stream *s)
         return -1;
     if (h.magic != STREAM_MAGIC || h.version != STREAM_VERSION) {
         snprintf(s->error, sizeof s->error,
-                 "the other host has another version of vmm");
+                 "the other host has another version of vmostafa");
         return -1;
     }
     if (h.length > STREAM_MOST || h.sequence != s->received) {

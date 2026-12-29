@@ -19,7 +19,7 @@ import threading
 import time
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
-VMM = os.path.abspath(os.environ.get("VMM", "./vmm"))
+VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 work = os.path.abspath(tempfile.mkdtemp(prefix="m11.", dir="build"))
 port = 21000 + os.getpid() % 9000
 relay_port = port + 18002                   # it speaks TLS for us
@@ -134,7 +134,7 @@ def raw(data):
 
 def test_requests():
     status, page, r = get("/")
-    check(status == 200 and "<title>vmm</title>" in page and
+    check(status == 200 and "<title>vMostafa</title>" in page and
           token not in page and "frame-ancestors 'none'" in
           r.getheader("Content-Security-Policy"), "the page is there")
     check(not re.search(r"""(src|href)=["']?http|innerHTML|url\(""", page),

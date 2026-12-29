@@ -1,4 +1,4 @@
-/* Internal interface of the hypervisor process (vmm-run). */
+/* Internal interface of the hypervisor process (vmostafa-run). */
 #ifndef VM_H
 #define VM_H
 

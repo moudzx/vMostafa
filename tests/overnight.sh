@@ -40,7 +40,7 @@ esac
 for new in makefile-*.txt; do
     [ -e "$new" ] && stop "The Makefile is old. Run: mv $new Makefile"
 done
-[ -e /sys/fs/cgroup/vmm-lab ] && stop "A lab is running. First: ./vmm lab down"
+[ -e /sys/fs/cgroup/vmm-lab ] && stop "A lab is running. First: ./vmostafa lab down"
 [ -f /usr/include/openssl/ssl.h ] ||
     stop "OpenSSL is missing. Run: sudo apt install libssl-dev"
 [ -f guest/out/bzImage ] || stop "The Linux kernel is missing. Run: make guest"
@@ -67,8 +67,8 @@ fi
 
 mkdir -p build
 echo "Building..."
-make all build/netcheck build/bench build/damage build/vmm-run-checked \
-    build/vmm-checked build/faults/vmm-run build/faults/vmm build/labprobe \
+make all build/netcheck build/bench build/damage build/vmostafa-run-checked \
+    build/vmostafa-checked build/faults/vmostafa-run build/faults/vmostafa build/labprobe \
     >build/overnight-build.txt 2>&1 ||
     { tail -n 20 build/overnight-build.txt; stop "The build failed."; }
 
@@ -136,7 +136,7 @@ run() {
     fi
     if [ -e /sys/fs/cgroup/vmm-lab ]; then
         echo "FAIL  it left a lab behind" | tee -a "$file"
-        sudo -n ./vmm lab down --force
+        sudo -n ./vmostafa lab down --force
     fi
     local took=$(((SECONDS - start) / 60))
     # A test that ends without any PASS did not really run.

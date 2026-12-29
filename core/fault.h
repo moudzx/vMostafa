@@ -1,6 +1,6 @@
 /*
  * For tests only: break something at one exact point of a migration. In the
- * normal program, these are empty. "make" builds build/faults/vmm-run with
+ * normal program, these are empty. "make" builds build/faults/vmostafa-run with
  * them. See fault.c.
  */
 #ifndef FAULT_H

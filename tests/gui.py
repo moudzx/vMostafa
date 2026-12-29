@@ -24,7 +24,7 @@ if not LAB and "--inside" not in sys.argv and os.path.exists("/run/vmm-lab"):
     os.execvp("unshare", ["unshare", "-rm", "sh", "-c",
                           'mount -t tmpfs none /run/vmm-lab && exec "$@"', "sh",
                           sys.executable, sys.argv[0], "--inside"])
-VMM = os.path.abspath(os.environ.get("VMM", "./vmm"))
+VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 SHOTS = os.environ.get("SHOTS")
 work = os.path.abspath(tempfile.mkdtemp(prefix="gui.", dir="build"))
 env = dict(os.environ, VMM_HOME=work + "/vms")

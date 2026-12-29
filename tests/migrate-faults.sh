@@ -150,4 +150,4 @@ if [ "$bad" -eq 0 ]; then
     pass "$cases failures at 12 points: never two running copies ($lost VMs were lost with their host)"
 fi
 unset VMM_FAULT
-vmm=./vmm
+vmm=./vmostafa

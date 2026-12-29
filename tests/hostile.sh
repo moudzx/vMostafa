@@ -11,10 +11,10 @@ disk=$2
 seed=${3:-1}
 work=$(mktemp -d "$PWD/build/hostile.XXXXXX") || exit 1
 export VMM_HOME=$work/vms ASAN_OPTIONS=detect_leaks=0
-trap './vmm stop bad --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa stop bad --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 mkdir "$work/bin"
-cp build/vmm-checked "$work/bin/vmm"
-cp build/vmm-run-checked "$work/bin/vmm-run"
+cp build/vmostafa-checked "$work/bin/vmostafa"
+cp build/vmostafa-run-checked "$work/bin/vmostafa-run"
 runs=0
 refused=0
 end=$((SECONDS + ${HOSTILE_SECONDS:-0}))
@@ -30,23 +30,23 @@ while [ "$runs" -lt "$wanted" ] || [ $SECONDS -lt $end ]; do
     build/damage "$file" "$work/bad.snap" "$seed" hostile >"$work/what" || exit 1
     # The same disk as when it was saved, with the same time
     cp --preserve=all "$disk" "$work/disk"
-    timeout -s KILL 60 "$work/bin/vmm-run" --restore "$work/bad.snap" \
+    timeout -s KILL 60 "$work/bin/vmostafa-run" --restore "$work/bad.snap" \
         --timeout 1 --disk "$work/disk" >"$work/out" 2>&1 </dev/null
     code=$?
     [ "$code" -le 1 ] || stop_with "exit code $code"
     grep -qE "Sanitizer|runtime error" "$work/out" && stop_with "memory error"
     grep -q "cannot restore" "$work/out" && refused=$((refused + 1))
     if [ $((runs % 10)) -eq 0 ]; then
-        timeout -s KILL 60 "$work/bin/vmm" restore "$work/bad.snap" \
+        timeout -s KILL 60 "$work/bin/vmostafa" restore "$work/bad.snap" \
             --name bad --no-net >"$work/out" 2>&1 </dev/null
         code=$?
-        [ "$code" -le 4 ] || stop_with "vmm: exit code $code"
+        [ "$code" -le 4 ] || stop_with "vmostafa: exit code $code"
         grep -qE "Sanitizer|runtime error" "$work/out" \
             "$VMM_HOME/bad/messages.log" 2>/dev/null &&
             stop_with "memory error in vmm"
         if [ "$code" -eq 0 ]; then
-            "$work/bin/vmm" stop bad --force >/dev/null 2>&1
-            "$work/bin/vmm" delete bad --yes >/dev/null 2>&1
+            "$work/bin/vmostafa" stop bad --force >/dev/null 2>&1
+            "$work/bin/vmostafa" delete bad --yes >/dev/null 2>&1
         fi
     fi
     runs=$((runs + 1))

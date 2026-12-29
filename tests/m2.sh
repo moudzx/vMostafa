@@ -20,7 +20,7 @@ fail() {
 boot() {
     local cmd=$1
     shift
-    ./vmm-run --kernel "$kernel" --timeout 120 --cmd "$cmd" "$@" \
+    ./vmostafa-run --kernel "$kernel" --timeout 120 --cmd "$cmd" "$@" \
         >"$work/out" 2>&1
     code=$?
 }
@@ -62,7 +62,7 @@ expect "unknown program is refused"          1 "unknown program" "nonsense"
 
 # --- T1.4: crashes are reported, and other VMs do not notice -------------
 
-./vmm-run --kernel "$kernel" --timeout 300 --cmd "counter 100 50" \
+./vmostafa-run --kernel "$kernel" --timeout 300 --cmd "counter 100 50" \
     >"$work/counter" 2>&1 &
 counter=$!
 expect "invalid instruction is reported" 1 "CRASH: invalid instruction" crash_opcode
@@ -95,7 +95,7 @@ bad=0 refused=0
 # must_refuse FILE: exit code 1, a message about the kernel, nothing started
 must_refuse() {
     bad=$((bad + 1))
-    ./vmm-run --kernel "$1" --timeout 10 >"$work/out" 2>&1
+    ./vmostafa-run --kernel "$1" --timeout 10 >"$work/out" 2>&1
     if [ $? -eq 1 ] && grep -q "kernel" "$work/out" &&
        ! grep -q "VM exits" "$work/out"; then
         refused=$((refused + 1))
@@ -116,7 +116,7 @@ must_refuse "$work/text"
 must_refuse "$work/huge"
 must_refuse "$work/longer"
 must_refuse /dev/null
-must_refuse ./vmm-run
+must_refuse ./vmostafa-run
 for i in $(seq 12); do                         # cut off at different places
     head -c $((size * i / 13)) "$kernel" >"$work/cut"
     must_refuse "$work/cut"
@@ -141,7 +141,7 @@ usage_ok=yes
 for args in "--mem 64" "--mem 0M" "--mem 63M" "--mem 9999G" "--mem -64M" \
             "--timeout x" "--cmd x" "--what" "extra"; do
     # shellcheck disable=SC2086
-    ./vmm-run $args >"$work/out" 2>&1
+    ./vmostafa-run $args >"$work/out" 2>&1
     [ $? -eq 2 ] || { usage_ok=no; echo "      accepted: $args"; }
 done
 [ "$usage_ok" = yes ] && pass "wrong options are refused" \

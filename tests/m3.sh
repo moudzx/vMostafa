@@ -31,7 +31,7 @@ fail() {
 linux() {
     local cmd=$1
     shift
-    ./vmm-run --kernel "$kernel" --initrd "$initrd" --timeout 120 \
+    ./vmostafa-run --kernel "$kernel" --initrd "$initrd" --timeout 120 \
         --cmd "$cmd" "$@" </dev/null >"$work/out" 2>&1
     code=$?
 }
@@ -57,7 +57,7 @@ wait_for() {
 }
 
 mkfifo "$work/keys"
-./vmm-run --kernel "$kernel" --initrd "$initrd" --timeout 180 --cmd quiet \
+./vmostafa-run --kernel "$kernel" --initrd "$initrd" --timeout 180 --cmd quiet \
     <"$work/keys" >"$work/out" 2>&1 &
 vm=$!
 exec 9>"$work/keys"
@@ -115,7 +115,7 @@ fi
 
 # --- Stopping -------------------------------------------------------------
 
-./vmm-run --kernel "$kernel" --initrd "$initrd" --cmd quiet \
+./vmostafa-run --kernel "$kernel" --initrd "$initrd" --cmd quiet \
     </dev/null >"$work/out" 2>&1 &
 vm=$!
 wait_for "is running"
@@ -129,7 +129,7 @@ else
 fi
 
 echo "this is not an initramfs" >"$work/text"
-./vmm-run --kernel "$kernel" --initrd "$work/text" --timeout 60 \
+./vmostafa-run --kernel "$kernel" --initrd "$work/text" --timeout 60 \
     </dev/null >"$work/out" 2>&1
 code=$?
 if grep -q "Kernel panic" "$work/out" && ! grep -q "did not finish" "$work/out"
@@ -146,7 +146,7 @@ bad=0 refused=0
 # must_refuse OPTIONS...: exit code 1 and a message, before the guest runs
 must_refuse() {
     bad=$((bad + 1))
-    ./vmm-run --timeout 10 "$@" </dev/null >"$work/out" 2>&1
+    ./vmostafa-run --timeout 10 "$@" </dev/null >"$work/out" 2>&1
     if [ $? -eq 1 ] && [ -s "$work/out" ] && ! grep -q "VM exits" "$work/out"
     then
         refused=$((refused + 1))
@@ -188,7 +188,7 @@ free_memory() { awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo; }
 before=$(free_memory)
 good=0
 for _ in $(seq "$starts"); do
-    [ "$(./vmm-run --kernel "$testos" --timeout 30 --cmd "counter 1 10" \
+    [ "$(./vmostafa-run --kernel "$testos" --timeout 30 --cmd "counter 1 10" \
         2>/dev/null | tail -n 1)" = "count 1" ] && good=$((good + 1))
 done
 sleep 1

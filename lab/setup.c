@@ -1,12 +1,12 @@
 /*
- * "vmm lab setup": a complete lab with one command, or with one form in the
+ * "vmostafa lab setup": a complete lab with one command, or with one form in the
  * window. It starts the hosts, creates VMs that have something to do, and
  * plans who will be sick.
  *
  * All limits are checked here, once, for the terminal and for the page: first
  * each value alone, then whether they fit together and into this computer.
  *
- * Only "vmm lab up" needs root rights. So this program runs without them, and
+ * Only "vmostafa lab up" needs root rights. So this program runs without them, and
  * asks for them through "sudo" at a terminal, or through the password window
  * of the desktop. It never sees the password.
  */
@@ -204,7 +204,7 @@ static bool set_sick(struct lab_setup *s, const char *value,
             type++;
         if (!fault || type == LAB_FAULTS)
             return wrong(a, "sick", "there is no fault named '%.20s'. See: "
-                         "vmm fault", fault ? fault : "");
+                         "vmostafa fault", fault ? fault : "");
         const struct lab_fault_type *t = &lab_faults[type];
         double strength = 0;
         char *end = item;
@@ -607,7 +607,7 @@ int lab_remove_demo(void)
 }
 
 /*
- * vmm lab forget HOST NAME, for a VM of a host that does not run in this lab.
+ * vmostafa lab forget HOST NAME, for a VM of a host that does not run in this lab.
  * It must happen inside the lab, where the controller can be reached.
  */
 int lab_forget(const char *host, const char *name)
@@ -622,7 +622,7 @@ int lab_forget(const char *host, const char *name)
         strncmp(name, DEMO, strlen(DEMO)) != 0)
         return EXIT_USAGE;
     if (!inside) {
-        const char *const words[] = { "vmm", "lab", "forget", host, name };
+        const char *const words[] = { "vmostafa", "lab", "forget", host, name };
         return lab_run("switch", 5, (char **)words);
     }
     int result = store_open();
@@ -646,7 +646,7 @@ int lab_forget(const char *host, const char *name)
     return store_remove(folder);
 }
 
-/* Returns what "vmm lab up" returns. */
+/* Returns what "vmostafa lab up" returns. */
 static int start_lab(const struct lab_setup *s)
 {
     const char *home = getenv("VMM_LAB_HOME"), *words[20];
@@ -707,7 +707,7 @@ static int start_lab(const struct lab_setup *s)
                                   "was started");
     if (!root && !terminal && (code == 127 || code == 125))
         return fail(EXIT_FAILED, "the desktop gave no permission. You can do "
-                    "the same at a terminal: vmm lab setup");
+                    "the same at a terminal: vmostafa lab setup");
     return code;
 }
 
@@ -888,7 +888,7 @@ int lab_setup(int argc, char **argv)
     if (isatty(1))
         print_plan(&s, &a);
     if (lab_is_running() || daemon_pid(LAB_LOCK))
-        return fail(EXIT_REFUSED, "a lab is already running. First: vmm lab "
+        return fail(EXIT_REFUSED, "a lab is already running. First: vmostafa lab "
                                   "down --demo");
     /* As root, there is no need to ask. But all files belong to the owner. */
     bool root = geteuid() == 0;

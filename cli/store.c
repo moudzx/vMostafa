@@ -38,7 +38,7 @@ int fail(int code, const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    fputs("vmm: ", stderr);
+    fputs("vmostafa: ", stderr);
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     va_end(args);

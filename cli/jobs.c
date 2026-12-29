@@ -107,12 +107,12 @@ static int spawn(int in, int out, int errors, bool bound)
 /* This program again, with other words. */
 static _Noreturn void become(const char *const *words)
 {
-    const char *argv[MOST_WORDS + 1] = { "vmm" };
+    const char *argv[MOST_WORDS + 1] = { "vmostafa" };
     unsigned n = 1;
     for (; words[n - 1] && n < MOST_WORDS; n++)
         argv[n] = words[n - 1];
     execv("/proc/self/exe", (char *const *)argv);
-    fail(EXIT_FAILED, "cannot start vmm: %s", strerror(errno));
+    fail(EXIT_FAILED, "cannot start vmostafa: %s", strerror(errno));
     _exit(EXIT_FAILED);
 }
 
@@ -439,7 +439,7 @@ static const char *check_vm(const struct order *o)
 }
 
 /*
- * The words of the command, without a check for what "vmm" checks anyway.
+ * The words of the command, without a check for what "vmostafa" checks anyway.
  * "file" and "number" are space for texts that are needed longer than this
  * function. Returns why it is not possible, or NULL.
  */
@@ -544,7 +544,7 @@ static const char *choose_words(const struct order *o, const char **words,
 
 /*
  * The plan for a lab. Every option is a text, and none may be missing. The
- * words are the options as they came, because "vmm lab setup" reads them in
+ * words are the options as they came, because "vmostafa lab setup" reads them in
  * the same way. Returns why it is not possible, or NULL.
  */
 #define MOST_VALUE 1024

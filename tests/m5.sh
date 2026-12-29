@@ -15,7 +15,7 @@ export VMM_HOME=$work/vms
 cleanup() {
     for vm in "$VMM_HOME"/*/; do
         vm=$(basename "$vm")
-        ./vmm stop "$vm" --force >/dev/null 2>&1
+        ./vmostafa stop "$vm" --force >/dev/null 2>&1
     done
     rm -rf "$work"
 }
@@ -30,7 +30,7 @@ fail() {
 }
 
 # v ARGUMENTS...: run vmm, keep its output and exit code
-v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+v() { ./vmostafa "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
 
 # wrong CODE ARGUMENTS...: vmm must refuse this with the given exit code
 all_refused=1
@@ -40,21 +40,21 @@ wrong() {
     v "$@"
     [ "$code" -eq "$want" ] && [ -s "$work/out" ] && return
     all_refused=0
-    echo "      exit code $code instead of $want: vmm $*"
+    echo "      exit code $code instead of $want: vmostafa $*"
 }
 
-# number NAME FIELD: one number from "vmm show --json"
-number() { ./vmm show "$1" --json | tr ',' '\n' | sed -n "s/.*\"$2\": \([0-9]*\).*/\1/p"; }
-state() { ./vmm show "$1" --json | sed -n 's/.*"state": "\([a-z]*\)".*/\1/p'; }
+# number NAME FIELD: one number from "vmostafa show --json"
+number() { ./vmostafa show "$1" --json | tr ',' '\n' | sed -n "s/.*\"$2\": \([0-9]*\).*/\1/p"; }
+state() { ./vmostafa show "$1" --json | sed -n 's/.*"state": "\([a-z]*\)".*/\1/p'; }
 # wait_for NAME TEXT: until the console shows it, at most 60 seconds
 wait_for() {
     for _ in $(seq 600); do
-        ./vmm log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
+        ./vmostafa log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
         sleep 0.1
     done
     return 1
 }
-counter() { ./vmm log "$1" | grep -c '^count'; }
+counter() { ./vmostafa log "$1" | grep -c '^count'; }
 
 # --- T2.7: every command ---------------------------------------------------
 
@@ -75,13 +75,13 @@ fi
 
 if command -v python3 >/dev/null; then
     ok=1
-    ./vmm list --json >"$work/out"
+    ./vmostafa list --json >"$work/out"
     python3 -c 'import json, sys
 vms = json.load(open(sys.argv[1]))
 assert [v["name"] for v in vms] == ["one", "two"]
 assert all(v["state"] == "running" and v["pid"] > 0 for v in vms)
 ' "$work/out" >"$work/error" 2>&1 || ok=0
-    ./vmm show one --json | python3 -m json.tool >/dev/null || ok=0
+    ./vmostafa show one --json | python3 -m json.tool >/dev/null || ok=0
     [ "$ok" -eq 1 ] && pass "the JSON output is valid" || fail "JSON output"
 fi
 
@@ -202,7 +202,7 @@ wait_for linux "disk mounted" || ok=0
 sleep 1
 # The sum is calculated by the guest, so its echo of our input is no proof.
 (printf 'echo sum $((40 + 2)) $(hostname)\n'; sleep 2) |
-    ./vmm console linux >"$work/out" 2>&1
+    ./vmostafa console linux >"$work/out" 2>&1
 grep -q "sum 42 linux" "$work/out" || ok=0
 if [ "$ok" -eq 1 ]; then
     pass "the console of a VM in the background works"
@@ -211,9 +211,9 @@ else
 fi
 
 ok=1
-# Not saved on purpose: "vmm stop" has to do that.
+# Not saved on purpose: "vmostafa stop" has to do that.
 (printf 'echo precious >/disk/file\n'; sleep 1) |
-    ./vmm console linux >/dev/null 2>&1
+    ./vmostafa console linux >/dev/null 2>&1
 v stop linux
 [ "$code" -eq 0 ] && ! grep -q "by force" "$work/out" || ok=0
 e2fsck -fn "$work/disk.img" >"$work/out" 2>&1 || ok=0
@@ -221,7 +221,7 @@ v start linux
 wait_for linux "disk mounted" || ok=0
 sleep 1
 (printf 'cat /disk/file\n'; sleep 2) |
-    ./vmm console linux >"$work/out" 2>&1
+    ./vmostafa console linux >"$work/out" 2>&1
 grep -q "^precious" "$work/out" || ok=0
 v pause linux
 v stop linux

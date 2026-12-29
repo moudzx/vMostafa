@@ -1,359 +1,260 @@
-# vmm
+# vMostafa
 
-A small hypervisor for Linux, written in C on top of KVM. It notices when a host
-is **sick but not dead**, such as one with a failing disk, and moves its virtual
-machines to a healthy host while they keep running.
+**A small hypervisor for Linux that notices when a host is sick but not dead, and
+moves its virtual machines to a healthy host while they keep running.**
 
-![The window: lab1 has a slow network](doc/images/gui.png)
+![Three hosts in the window. lab1 has a slow network](doc/images/gui.png)
 
-- **Runs real systems:** Linux, a complete Debian, or a small 64-bit OS written
-  from scratch. As fast as QEMU for disk and network, with 6 MB of extra memory
-  per VM instead of about 40.
-- **Moves running VMs** between hosts, without an answer for about 0.12 seconds.
-  Whatever fails on the way, a VM never runs twice.
-- **Finds sick hosts** by comparing them with each other, says why, and can move
-  the VMs away by itself. Half of all severe faults were recognised within 5.3
-  seconds.
-- **Has a lab:** three simulated hosts on one computer, which you can make sick
-  on purpose.
-- **Commands, a window, or a web page.** Connections between hosts are encrypted.
+- [What is it for?](#what-is-it-for)
+- [How it works](#how-it-works)
+- [What it can do](#what-it-can-do)
+- [Installation](#installation)
+- [Tutorial](#tutorial)
+- [If something does not work](#if-something-does-not-work)
+- [Documentation](#documentation)
 
-**New here?** Follow the [getting-started guide](doc/getting-started.md).
+## What is it for?
 
-**Status:** v1.0. All this was only tested between simulated hosts on one laptop,
-so it is made for learning and experiments, not for real servers. The
+A host that is dead is easy to notice: it does not answer any more. A host that is
+**sick** is harder. Its disk is dying, its network cable is bad, or its processor is
+too hot. It still answers, so every simple check calls it healthy. But everything on
+it is slow, and whoever waits for it is slow, too.
+
+vMostafa compares all hosts with each other, once per second. If one of them is much
+slower than the others, and its virtual machines (VMs) suffer, it says why. If you
+allow it, it moves the VMs away, without turning them off.
+
+It is written in C on top of KVM, the part of Linux that runs guests directly on the
+processor. It does not use QEMU or any other hypervisor.
+
+**It is made for learning and experiments, not for real servers.** So far, it was only
+tested with simulated hosts on one laptop, never between real computers. The
 [final report](doc/final-report.md) says what was reached, and what was not.
 
-## Requirements
-
-- An x86-64 Linux machine with VT-x (Intel) or AMD-V (AMD)
-- GCC, binutils, make and OpenSSL (`sudo apt install libssl-dev`)
-- Access to `/dev/kvm`
-- Only for the window: `sudo apt install libwebkit2gtk-4.1-dev`
-
-```bash
-lscpu | grep -i virtualization    # should show VT-x or AMD-V
-ls -l /dev/kvm                    # should exist
-```
-
-If `/dev/kvm` says "permission denied", run `sudo usermod -aG kvm $USER`,
-then log out and in again.
-
-## Build and run
-
-```bash
-make            # build the hypervisor and the test OS
-make run        # boot the test OS and run its self-test
-make guest      # build a Linux kernel for the VM (once, a few minutes)
-make linux      # boot Linux and open a shell in it
-make test       # run every test (needs "make guest" first)
-make test-lab   # test the fault lab (needs sudo)
-make fuzz MINUTES=10   # attack the virtual devices, with memory checks on
-HOURS=8 bash tests/overnight.sh   # the long tests, for one night
-sudo make install      # optional: use "vmm" in every folder
-```
-
-The network needs the programs `ip` and `iptables`, which most systems have.
-
-`make guest` needs a few more packages:
-
-```bash
-sudo apt install e2fsprogs cpio flex bison bc libelf-dev libssl-dev busybox-static
-```
-
-It downloads the kernel source from the Ubuntu package `linux-source-6.8.0`,
-so it works on Ubuntu 24.04 and systems based on it. For other systems, see
-the first lines of `guest/build.sh`.
-
-`make run` ends with:
+## How it works
 
 ```text
-selftest: 20 passed, 0 failed
+                        controller
+              compares the hosts, and decides
+              /             |              \
+         reports,        reports,        reports,
+         once per        once per        once per
+          second          second          second
+            |               |               |
+     +-------------+ +-------------+ +-------------+
+     |   host A    | |   host B    | |   host C    |
+     |  VM    VM   | |  VM         | |  VM    VM   |
+     +-------------+ +-------------+ +-------------+
+            \               |               /
+                       shared disks
 ```
 
-## The window
-
-![The dashboard in a browser, with a sick host](doc/images/dashboard.png)
-
-```bash
-./vmm-gui           # create, use, move and delete VMs
-make menu           # once: an icon in the menu, for you only
-```
-
-It can do most of what the commands below can. **Set up a lab** starts simulated
-hosts with busy VMs, the way you want them, and makes some of them sick. More in [milestone 11b](doc/m11b-gui.md).
-
-## Virtual machines
-
-```bash
-sudo ./vmm network up            # once after each start of the computer
-./vmm run --name web             # create a VM and start it
-./vmm list                       # show all VMs
-./vmm console web                # leave it with Ctrl-A, then D
-./vmm stop web                   # save its disks and turn it off
-```
-
-![Three VMs, one of them paused](doc/images/list.png)
-
-| Command | Purpose |
+| Part | What it does |
 |---|---|
-| `vmm run --name NAME [OPTIONS]` | Create a VM and start it |
-| `vmm start NAME` | Start a VM that has stopped |
-| `vmm list [--json]` | Show all VMs |
-| `vmm show NAME [--json]` | Show one VM in detail |
-| `vmm console NAME` | Open its text console |
-| `vmm log NAME` | Print what it wrote to its console |
-| `vmm pause NAME`, `vmm resume NAME` | Freeze a VM and continue it |
-| `vmm stop NAME [--force]` | Turn it off |
-| `vmm snapshot NAME FILE [--stop]` | Save it with a copy of its disks. With `--stop`: turn it off, no copies. |
-| `vmm restore FILE [--name NAME] [--no-net]` | Continue a saved VM |
-| `vmm migrate NAME --to HOST` | Move a running VM to another host |
-| `vmm hosts` | Show all hosts, and where each VM is |
-| `vmm host start`, `stop` or `status` | Let this host send and receive VMs |
-| `vmm controller start`, `stop` or `status` | The service that remembers where each VM is |
-| `vmm mode off`, `advise` or `auto` | What to do about sick hosts |
-| `vmm watch`, `vmm why HOST` | Follow what happens, and why |
-| `vmm dashboard` | The page of `vmm-gui`, for a web browser |
-| `vmm clear HOST` | A host that was sick may get VMs again |
-| `vmm limit NAME PERCENT` | Change the CPU limit of a running VM |
-| `vmm lab ...`, `vmm fault ...` | Simulated hosts that can be made sick. See below. |
-| `vmm delete NAME [--yes] [--disks]` | Forget it. Disk images are kept, unless `--disks` is given. |
-| `vmm network up`, `down` or `status` | Prepare the network. `up` and `down` need `sudo`. |
+| **VM** | A complete computer in one Linux process. Its processor is a thread, its memory is the memory of the process, and its disk is a file. |
+| **Host** | A computer that runs VMs. It measures its disk, network, processors and memory, and how long its VMs have to wait. |
+| **Controller** | One program for all hosts. It knows where each VM is, finds sick hosts, and decides which VM moves where. |
 
-| Option of `run` | Meaning |
+**When a VM moves,** it keeps running while its memory is copied to the new host. Then
+it stands still for about 0.12 seconds for the last part. Its disk image is not copied,
+so both hosts must be able to reach it. The controller decides exactly once where the
+VM belongs, so it never runs twice, whatever fails on the way.
+
+**Not every slow VM means a sick host.** So there are different answers:
+
+| What it sees | What it does |
 |---|---|
-| `--image FILE` | Disk image that Linux starts from |
-| `--disk FILE[,ro]` | Another disk image. `,ro` makes it read-only. |
-| `--kernel FILE`, `--initrd FILE` | Your own kernel and initramfs |
-| `--mem SIZE` | Memory (default `256M`) |
-| `--cpu PERCENT` | Most CPU time of one core, 1 to 100 |
-| `--no-net` | No network card |
-| `--cmd TEXT` | Extra text for the kernel's command line |
-| `--console` | Open the console after the start |
+| One host is slow, and its VMs suffer | Moves the VMs away |
+| One VM takes too much from the others | Limits it first |
+| One VM is slow, and its host is fine | Tells you |
+| All hosts are slow | Tells you, because moving would not help |
 
-Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found, 4 refused because
-it would not be safe.
+## What it can do
 
-### Snapshots
+- **Run real systems:** Linux, a complete Debian with a web server and databases, or
+  a small 64-bit operating system written for this project
+- **Manage VMs:** create, start, pause, stop, limit and delete them, use their console,
+  and save them in snapshots
+- **Move running VMs** between hosts, and find sick hosts by itself
+- **Simulate a cluster:** a lab with up to 8 hosts on one computer. You choose the
+  hosts, their VMs, where the controller runs, and who gets sick, of what and when.
+- **Be used your way:** in a window, in a web browser, or at the terminal
 
-```bash
-./vmm snapshot web web.snap --stop      # save it and turn it off
-./vmm restore web.snap                  # everything continues where it was
-```
+Compared with QEMU 8.2 on the same laptop:
 
-Without `--stop`, the VM goes on, and its disks are copied. A snapshot
-contains the memory of the guest, including passwords. More in
-[milestone 6](doc/m6-snapshots.md).
+| | vMostafa | QEMU |
+|---|---|---|
+| Random reads, 4 KB (per second) | 74,050 | 74,676 |
+| Network, VM to host (MB/s) | 4,705 | 4,590 |
+| Extra memory per VM (MB) | 6.0 | 42.9 |
+| Start and stop Linux (ms) | 196 | 219 |
 
-### Moving a running VM
+It needs less memory because it does much less: one processor per VM, only Linux
+guests, no graphics and no USB. QEMU's network is faster if the kernel helps it
+(`vhost`). [All numbers](doc/final-report.md#compared-with-qemu)
 
-One computer can play two hosts, each with its own folder:
+## Installation
 
-```bash
-./vmm controller start
-./vmm host start --name A
-VMM_HOME=~/hostB ./vmm host start --name B
-./vmm run --name web
-./vmm migrate web --to B                # it goes on running
-./vmm hosts
-```
+You need a computer with an Intel or AMD processor, and Ubuntu 24.04, Linux Mint 22 or
+a similar Linux.
 
-Connections to the VM stay open. Whatever fails on the way, it never runs
-twice. How that works, and what is not safe yet, is in
-[milestone 7](doc/m7-live-migration.md).
-
-### Hosts that are sick, but not dead
-
-A disk that answers a hundred times slower than yesterday, a bad cable, a
-processor that is too hot: such a host still answers, so nobody notices. `vmm`
-compares all hosts with each other, once per second:
+**1. Check that the processor can run VMs.** This file has to exist:
 
 ```bash
-./vmm mode auto        # VMs leave a sick host by themselves
-./vmm watch            # follow what happens
-./vmm why lab1         # why does it think so?
-./vmm dashboard        # all of this in a web browser
+ls -l /dev/kvm
 ```
 
-The default is `advise`: it tells you what to do, and does nothing. Two hosts
-are enough for a verdict, but it is much more certain from three on. How it
-decides is in [milestone 9](doc/m9-rules.md). The easiest way to try it is the
-lab:
+If it does not, switch on "virtualization" (VT-x or AMD-V) in the BIOS. Inside another
+VM, it usually does not work.
 
-### The fault lab
-
-Simulated hosts on this computer, which can be made sick on purpose. The quickest
-way is **Set up a lab** in the window, or `./vmm lab setup` at the terminal. Step by
-step:
+**2. Install what is needed to build it:**
 
 ```bash
-sudo ./vmm lab up
-./vmm lab disk web --size 256M
-./vmm --host lab1 run --name web --disk ~/.local/share/vmm-lab/disks/web
-./vmm fault inject lab1 disk-delay severe     # lab1 has a slow disk now
-./vmm --host lab1 migrate web --to lab2       # so leave it. Or: ./vmm mode auto
-./vmm lab down
+sudo apt install git build-essential e2fsprogs cpio flex bison bc libelf-dev \
+                 libssl-dev busybox-static iptables
+sudo apt install libwebkit2gtk-4.1-dev      # only for the window
 ```
 
-More in [milestone 8](doc/m8-fault-lab.md).
+**3. Download and build it:**
 
-### A complete Debian
+```bash
+git clone https://github.com/moudzx/vMostafa
+cd vMostafa
+make
+make guest      # builds the Linux for the VMs. Some minutes, only once
+```
+
+**4. Optional:** `make menu` puts an icon into your menu. `sudo make install` lets you
+write `vmostafa` instead of `./vmostafa`, in every folder.
+
+## Tutorial
+
+It takes about 20 minutes. Do the first two parts in any order. The third one shows what
+vMostafa is really about.
+
+### 1. Your first VM, in the window
+
+```bash
+./vmostafa-gui
+```
+
+1. Press **New VM**, give it the name `first`, and create it.
+2. Press **Console**, and then Enter. You are in a Linux of its own. Try `uname -a`, or
+   `ls /`.
+3. Close the console. The VM goes on.
+4. Press the name of the VM. Here you can pause it, limit its processor, save a
+   snapshot, stop it, and delete it.
+
+### 2. The same at the terminal
+
+```bash
+./vmostafa run --name demo --no-net           # create a VM and start it
+./vmostafa list                               # show all VMs
+./vmostafa console demo                       # leave it with Ctrl-A, then D
+```
+
+A snapshot saves a running VM. Later, it goes on exactly where it was:
+
+```bash
+./vmostafa snapshot demo demo.snap --stop     # save it and turn it off
+./vmostafa restore demo.snap --name copy      # it goes on
+```
+
+Clean up:
+
+```bash
+./vmostafa stop copy
+./vmostafa delete copy --yes
+./vmostafa delete demo --yes
+rm demo.snap
+```
+
+### 3. A host gets sick
+
+The lab simulates several hosts on your computer, so nothing real has to break.
+
+1. In the window, press **Set up a lab**.
+2. Keep the values: 3 hosts with 2 VMs each. `lab1` gets slow disks after 30 seconds, and
+   the VMs of a sick host move.
+3. Press **Start the lab**, and type your password. Only root can create simulated hosts.
+4. Wait. About five seconds after its disk has become slow, `lab1` is sick, and the
+   window says why. Then the VM that needs its disk leaves for another host by itself.
+5. Press **Make it sick** at another host, and try something else.
+6. Press **Stop the lab**. This also deletes the VMs that the form has made.
+
+The form refuses what your computer cannot do, and warns about plans that make no sense.
+
+**The same at the terminal:**
+
+```bash
+./vmostafa lab setup --hosts 3 --vms 2 --sick lab1:disk-delay:severe --after 30 --for 120
+./vmostafa --host lab1 hosts                  # where is each VM?
+./vmostafa --host lab1 why lab1               # why is it sick?
+./vmostafa --host lab1 watch --once           # what has happened?
+./vmostafa lab down --demo
+```
+
+### 4. A VM with a disk and a network
+
+```bash
+sudo ./vmostafa network up                    # once after each start of the computer
+truncate -s 256M web.img && /usr/sbin/mkfs.ext4 -q web.img
+./vmostafa run --name web --disk web.img --console
+```
+
+The last command prints the address of the VM, such as `10.77.0.11`, and opens its
+console. In the VM, make a small website. It is on the disk, so it is still there after a
+restart:
+
+```bash
+mkdir -p /disk/www
+echo "<h1>Hello from my own VM</h1>" > /disk/www/index.html
+httpd -h /disk/www
+```
+
+Now open `http://10.77.0.11` in your browser. VMs reach each other, your computer and the
+internet. Other computers cannot reach them.
+
+### 5. A complete Debian
 
 ```bash
 sudo apt install debootstrap debian-archive-keyring
-make debian      # once: Debian 12 with Redis, Nginx and PostgreSQL
-./vmm run --name debian --image guest/out/debian.img --mem 1G --console
+make debian                                   # once: with Redis, Nginx and PostgreSQL
+./vmostafa run --name debian --image guest/out/debian.img --mem 1G --console
 ```
 
-Each VM needs its own copy of the image. The console logs you in as root.
-Inside the VM, `poweroff` works too.
+The console logs you in as root. To turn it off, type `poweroff`. Each VM needs its own copy
+of the image.
 
-VMs reach each other, your computer and the internet. Other computers cannot
-connect to them.
+### 6. Several computers
 
-## One VM in the terminal
+There are commands for real hosts, too, but nobody has tried them between real computers
+yet. If you want to be the first: [Several computers](doc/several-computers.md).
 
-`vmm-run` is the hypervisor itself. `vmm` starts one for each VM, but it also
-works alone.
+## If something does not work
 
-```bash
-./vmm-run --kernel build/testos.bin --mem 64M --cmd "counter 10 500"
-```
-
-| Option | Meaning |
+| Problem | Solution |
 |---|---|
-| `--kernel FILE` | Linux `bzImage` or test OS image to boot |
-| `--initrd FILE` | Initramfs for Linux |
-| `--disk FILE[,ro]` | Raw disk image, up to 4 times. `,ro` makes it read-only. |
-| `--mem SIZE` | Guest memory, from `16M` to `3G` (default `64M`) |
-| `--cmd TEXT` | Test OS: the program to run. Linux: extra kernel options. |
-| `--net TAP,MAC` | Network card, connected to a TAP device |
-| `--cpu PERCENT` | Most CPU time of one core (default 100) |
-| `--restore FILE` | Continue a saved VM, instead of `--kernel` |
-| `--timeout SECONDS` | Stop the guest after this time (default: never) |
-
-Exit codes: 0 the guest finished, 1 it failed or was stopped, 2 wrong usage.
-
-### Linux
-
-```bash
-./vmm-run --kernel guest/out/bzImage --initrd guest/out/initramfs.cpio.gz \
-          --mem 256M --cmd quiet --disk disk.img
-```
-
-Every key goes to the guest, including Ctrl-C. Type `exit` or `poweroff` to
-stop the VM, or press Ctrl-A and then X to stop it from outside.
-
-`make linux` creates `disk.img`, a 256 MB disk. The guest shows it as `/disk`,
-and files there are kept when the VM stops. Everything else is lost. With
-`--cmd "vmm.run=/disk/job.sh"`, the guest runs that script and stops.
-
-### Programs in the test OS
-
-![The self-test of the test OS](doc/images/testos.png)
-
-| Program | What it does |
-|---|---|
-| `selftest` | Checks 20 features one by one |
-| `counter [COUNT] [MS]` | Counts, with a pause between numbers |
-| `cpu_burn [SECONDS]` | Keeps the CPU busy |
-| `memcheck [MB] [MB_PER_SECOND] [SECONDS]` | Changes memory and checks every page |
-| `io_basic` | Checks every kind of disk request |
-| `io_verify [MB] [TOTAL_MB] [SEED]` | Random reads and writes, all compared |
-| `io_log [RUN]` | Writes numbered blocks until it is killed |
-| `io_replay RUN COUNT` | Checks the blocks that `io_log` saved |
-| `io_speed [SECONDS]` | Measures random 4 KB reads and writes |
-| `ring_abuse [SEED] [ROUNDS]` | Attacks the disk with broken requests |
-| `net_check [COUNT]` | Pings the host with packets of all sizes |
-| `net_abuse [SEED] [ROUNDS]` | Attacks the network card |
-| `crash_opcode` | Runs an invalid instruction |
-| `crash_page` | Writes to an address that is not mapped |
-| `crash_stack` | Overflows the stack |
-| `crash_outside` | Reads past the end of RAM |
-| `crash_triple` | Crashes so badly that the CPU gives up |
-
-The disk programs need `--disk`, and **overwrite what is on it**.
-
-Without `--kernel`, `vmm-run` runs the 16-bit programs from milestone 1:
-`hello`, `invalid`, `outside` and `hang`.
+| `/dev/kvm`: permission denied | `sudo usermod -aG kvm $USER`, then log out and in again |
+| There is no `vmostafa-gui` | Install `libwebkit2gtk-4.1-dev`, and run `make` again. Or use `./vmostafa dashboard` and a browser. |
+| A VM has no network | `sudo ./vmostafa network up` |
+| "A lab is already running" | `./vmostafa lab down` |
+| A VM does not react | `./vmostafa log NAME` shows what it printed. `./vmostafa stop NAME --force` turns it off. |
+| A host is healthy again, but gets no VMs | `./vmostafa clear HOST` takes its mark away |
+| Something else | `./vmostafa help`, or [report it](https://github.com/moudzx/vMostafa/issues) |
 
 ## Documentation
 
-- **[Getting started](doc/getting-started.md)**
-- **[Final report](doc/final-report.md)**: every goal, reached or not
-- [Milestone 1: First breath](doc/m1-first-breath.md). It describes the
-  version tagged `m1`, when all the code was in one file.
-- [Milestone 2: Custom OS](doc/m2-custom-os.md). It describes the version
-  tagged `m2`.
-- [Milestone 3: Boot Linux](doc/m3-boot-linux.md). It describes the version
-  tagged `m3`.
-- [Milestone 4: Virtual disk](doc/m4-virtual-disk.md). It describes the
-  version tagged `m4`.
-- [Milestone 5: Network and command line](doc/m5-network-and-commands.md).
-  It describes the version tagged `m5`.
-- [Milestone 6: Snapshots](doc/m6-snapshots.md)
-- [Milestone 7: Live migration](doc/m7-live-migration.md)
-- [Milestone 8: Fault lab](doc/m8-fault-lab.md)
-- [Milestone 9: Rules and automatic moves](doc/m9-rules.md)
-- [Milestone 10: How slow is a VM?](doc/m10-model.md)
-- [Milestone 11: Dashboard and security](doc/m11-dashboard-and-security.md)
-- [Milestone 11b: A window for vmm](doc/m11b-gui.md)
-- [Release tests for v0.2](doc/v0.2-release-tests.md)
-- [All milestones](doc/milestones.md)
-- [Design document (PDF)](doc/design-document.pdf): requirements,
-  architecture, migration protocol and test plan. It was written before the
-  code. The final report says what became different.
-
-## Files
-
-| Path | Content |
+| | |
 |---|---|
-| `include/vmm_abi.h` | The contract between the hypervisor and the test OS |
-| `cli/` | The `vmm` command |
-| `common/` | Code for both programs |
-| `core/main.c` | Command line options |
-| `core/vm.c` | Creates the VM: memory, interrupt chips, timer, CPU |
-| `core/boot.c` | Loads a kernel and enters 64-bit mode |
-| `core/linux.c` | The Linux boot protocol |
-| `core/serial.c` | The serial port, with keyboard input |
-| `core/terminal.c` | Passes every key to the guest |
-| `core/virtio.c` | Registers and queues of virtio devices |
-| `core/disk.c` | The virtual disk |
-| `core/net.c` | The virtual network card |
-| `core/state.c` | Saves and restores a VM |
-| `core/migrate.c`, `core/stream.c` | Move a running VM |
-| `core/fault.c` | Breaks something on purpose, for tests only |
-| `detect/` | Which host is sick, and what to do about it |
-| `lab/` | The fault lab |
-| `ml/` | Collects data, trains the model, and compares it with the rules |
-| `core/sandbox.c` | What a VM process may do, and what not |
-| `common/secure.c` | Encrypted connections between hosts |
-| `cli/dashboard.c`, `cli/dashboard.html` | The dashboard |
-| `cli/jobs.c` | Runs commands for the dashboard |
-| `gui/` | The window, and its icon |
-| `core/control.c` | Commands for a VM in the background |
-| `core/uring.c` | Fast file access through `io_uring` |
-| `core/vcpu.c` | The main loop: handles every VM exit |
-| `core/demo.c` | The 16-bit programs from milestone 1 |
-| `testos/boot.S` | First instructions and interrupt entry points |
-| `testos/interrupts.c` | Exceptions, interrupts and the timer |
-| `testos/memory.c` | Page allocation and page tables |
-| `testos/disk.c` | The disk driver |
-| `testos/net.c` | The network driver |
-| `testos/disktest.c`, `testos/nettest.c` | Programs that check the devices |
-| `testos/abuse.c` | Hostile drivers |
-| `testos/lib.c` | Text output, memory helpers and hypercalls |
-| `testos/selftest.c` | The 20 checks |
-| `testos/main.c` | Startup and the other programs |
-| `testos/linker.ld` | Where each part of the OS goes in memory |
-| `testos/mkimage.c` | Build tool: adds the checksum to the image |
-| `guest/linux.config` | Options of the Linux kernel for the VM |
-| `guest/init` | The first program that Linux runs |
-| `guest/debian.sh` | Builds a disk image with Debian or Ubuntu |
-| `guest/build.sh` | Builds that kernel and its tiny root system |
-| `tests/` | One test script for each milestone, and the release tests |
+| [Commands](doc/commands.md) | Every command and option, the test programs, and the source code |
+| [Several computers](doc/several-computers.md) | A cluster of real hosts, step by step |
+| [Final report](doc/final-report.md) | What was tested, what was reached, and what is missing |
+| [How it was built](doc/milestones.md) | How each part works, in detail, with its tests and problems |
+| [Design document (PDF)](doc/design-document.pdf) | Requirements and architecture, written before the code |
+| [Changes](CHANGELOG.md) | What is new in each version |
 
 ## Licence
 
-[Apache 2.0](LICENSE). The Linux kernel and the programs that run inside a VM
-have licences of their own.
+[Apache 2.0](LICENSE). The Linux kernel and the programs that run inside a VM have
+licences of their own.

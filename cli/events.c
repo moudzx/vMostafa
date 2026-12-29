@@ -21,7 +21,7 @@ static const struct cluster *find_cluster(int argc, char **argv, int *result)
     if (!c)
         *result = lab_is_running()
             ? command_in_lab(argc, argv)
-            : fail(EXIT_FAILED, "this host has no cluster. Run: vmm host "
+            : fail(EXIT_FAILED, "this host has no cluster. Run: vmostafa host "
                                 "start --name NAME");
     return c;
 }
@@ -57,7 +57,7 @@ int command_mode(int argc, char **argv)
              : "auto: VMs leave sick hosts by themselves");
     if (halted)
         puts("It has stopped, because two moves did not help. To continue: "
-             "vmm mode auto");
+             "vmostafa mode auto");
     return EXIT_OK;
 }
 

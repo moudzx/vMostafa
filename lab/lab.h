@@ -37,7 +37,7 @@ struct lab_options {
     gid_t     gid;
     char      user[64], home[PATH_MAX];      /* of that person */
     char      folder[PATH_MAX];              /* everything that is kept */
-    char      program[PATH_MAX];             /* vmm */
+    char      program[PATH_MAX];             /* vmostafa */
 };
 /* Runs until somebody stops the lab. */
 int  lab_service(const struct lab_options *options);
@@ -53,7 +53,7 @@ void lab_look(struct lab_computer *c);
 
 /*
  * A complete lab, with VMs that have something to do and hosts that will be
- * sick: for "vmm lab setup" and for the window. See setup.c.
+ * sick: for "vmostafa lab setup" and for the window. See setup.c.
  */
 enum lab_work { WORK_MIXED, WORK_DISK, WORK_CPU, WORK_MEMORY, WORK_NOTHING,
                 LAB_WORKS };

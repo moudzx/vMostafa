@@ -628,7 +628,7 @@ int vcpu_run(struct vm *vm, unsigned timeout_seconds)
     pthread_cond_broadcast(&pause_changed);
     pthread_mutex_unlock(&pause_lock);
     terminal_restore();
-    fprintf(stderr, "vmm-run: %s after %lu VM exits\n",
+    fprintf(stderr, "vmostafa-run: %s after %lu VM exits\n",
             action == GUEST_PASSED ? "guest finished" : "guest stopped",
             vm->exits);
     return action == GUEST_PASSED ? 0 : -1;

@@ -12,13 +12,13 @@ else
     echo "INFO  no lab is running, so it was not tested in the window"
 fi
 
-if [ ! -x vmm-gui ]; then
-    echo "INFO  vmm-gui was not built, so the window was not tested"
+if [ ! -x vmostafa-gui ]; then
+    echo "INFO  vmostafa-gui was not built, so the window was not tested"
 elif [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then
     echo "INFO  no screen, so the window was not tested"
 else
     home=$(mktemp -d "$PWD/build/m11b.XXXXXX") || exit 1
-    title=$(VMM_HOME=$home/vms timeout 40 ./vmm-gui --check 2>"$home/log")
+    title=$(VMM_HOME=$home/vms timeout 40 ./vmostafa-gui --check 2>"$home/log")
     code=$?
     sleep 0.5
     if [ "$code" -eq 0 ] && [ -n "$title" ] &&

@@ -5,7 +5,7 @@ all_refused=1
 # name of the folder is empty, so nothing else can ever be deleted.
 cleanup() {
     for vm in "$VMM_HOME"/*/; do
-        ./vmm stop "$(basename "$vm")" --force >/dev/null 2>&1
+        ./vmostafa stop "$(basename "$vm")" --force >/dev/null 2>&1
     done
     rm -rf "${work:?}"
 }
@@ -21,7 +21,7 @@ fail() {
     failed=1
 }
 # v ARGUMENTS...: run vmm, keep its output and exit code
-v() { ./vmm "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
+v() { ./vmostafa "$@" >"$work/out" 2>&1 </dev/null; code=$?; }
 # wrong CODE ARGUMENTS...: vmm must refuse this with the given exit code
 wrong() {
     local want=$1
@@ -29,13 +29,13 @@ wrong() {
     v "$@"
     [ "$code" -eq "$want" ] && [ -s "$work/out" ] && return
     all_refused=0
-    echo "      exit code $code instead of $want: vmm $*"
+    echo "      exit code $code instead of $want: vmostafa $*"
 }
-state() { ./vmm show "$1" --json 2>/dev/null | sed -n 's/.*"state": "\([a-z]*\)".*/\1/p'; }
+state() { ./vmostafa show "$1" --json 2>/dev/null | sed -n 's/.*"state": "\([a-z]*\)".*/\1/p'; }
 # wait_for NAME TEXT: until the console shows it, at most 60 seconds
 wait_for() {
     for _ in $(seq 600); do
-        ./vmm log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
+        ./vmostafa log "$1" 2>/dev/null | grep -qF -- "$2" && return 0
         sleep 0.1
     done
     return 1

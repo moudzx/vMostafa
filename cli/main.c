@@ -1,5 +1,5 @@
 /*
- * vmm: creates and controls virtual machines. Each VM is one vmm-run process
+ * vmostafa: creates and controls virtual machines. Each VM is one vmostafa-run process
  * in the background. They need no central service. Only moving VMs between
  * hosts does.
  */
@@ -60,9 +60,9 @@ static const struct {
 
 static void print_help(FILE *f)
 {
-    fputs("usage: vmm COMMAND\n\n", f);
+    fputs("usage: vmostafa COMMAND\n\n", f);
     for (size_t i = 0; i < COMMANDS; i++) {
-        char left[64];
+        char left[128];
         snprintf(left, sizeof left, "%s %s", commands[i].name,
                  commands[i].arguments);
         fprintf(f, "  %-38s %s\n", left, commands[i].help);
@@ -95,18 +95,18 @@ static void print_help(FILE *f)
         "  --mem SIZE         most memory for all VMs (default: no limit)\n"
         "\n"
         "The lab:\n"
-        "  sudo vmm lab up [--hosts 3] [--cpus 2] [--mem 2G]\n"
+        "  sudo vmostafa lab up [--hosts 3] [--cpus 2] [--mem 2G]\n"
         "              [--controller HOST]  (default: outside all hosts)\n"
-        "  vmm lab setup [OPTIONS]        the same, with VMs that are busy and\n"
+        "  vmostafa lab setup [OPTIONS]        the same, with VMs that are busy and\n"
         "              hosts that get sick. Options of up, and:\n"
         "              --vms N[,N...] --work mixed|disk|cpu|memory|nothing\n"
         "              --sick HOST:FAULT:STRENGTH[,...] --after S --for S\n"
         "              --mode off|advise|auto --check\n"
-        "  vmm lab disk NAME --size SIZE | --image FILE | --remove\n"
-        "  vmm lab exec HOST COMMAND...   HOST can also be: switch\n"
-        "  vmm lab down [--force | --demo]  --demo: also delete the VMs of\n"
+        "  vmostafa lab disk NAME --size SIZE | --image FILE | --remove\n"
+        "  vmostafa lab exec HOST COMMAND...   HOST can also be: switch\n"
+        "  vmostafa lab down [--force | --demo]  --demo: also delete the VMs of\n"
         "              the last setup\n"
-        "  vmm --host lab1 COMMAND...     any command above, on that host\n"
+        "  vmostafa --host lab1 COMMAND...     any command above, on that host\n"
         "\n"
         "Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found,\n"
         "            4 refused, because it would not be safe\n", f);
@@ -125,24 +125,24 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "--host") == 0) {
         if (argc < 4)
-            return fail(EXIT_USAGE, "usage: vmm --host NAME COMMAND");
+            return fail(EXIT_USAGE, "usage: vmostafa --host NAME COMMAND");
         const char *host = argv[2];
-        argv[2] = "vmm";
+        argv[2] = "vmostafa";
         return lab_run(host, argc - 2, argv + 2);
     }
     for (size_t i = 0; i < COMMANDS; i++) {
         if (strcmp(argv[1], commands[i].name) != 0)
             continue;
         if (argc == 3 && strcmp(argv[2], "--help") == 0) {
-            printf("usage: vmm %s %s\n\n%s.\n", commands[i].name,
+            printf("usage: vmostafa %s %s\n\n%s.\n", commands[i].name,
                    commands[i].arguments, commands[i].help);
             return EXIT_OK;
         }
         int code = commands[i].run(argc - 1, argv + 1);
         if (code == EXIT_USAGE)
-            fprintf(stderr, "usage: vmm %s %s\n", commands[i].name,
+            fprintf(stderr, "usage: vmostafa %s %s\n", commands[i].name,
                     commands[i].arguments);
         return code;
     }
-    return fail(EXIT_USAGE, "there is no command '%s'. Try: vmm help", argv[1]);
+    return fail(EXIT_USAGE, "there is no command '%s'. Try: vmostafa help", argv[1]);
 }

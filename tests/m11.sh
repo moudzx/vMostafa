@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 PATH=$PATH:/usr/sbin:/sbin
 work=$(mktemp -d "$PWD/build/m11.XXXXXX") || exit 1
 export VMM_HOME=$work/vms
-trap './vmm stop safe --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
+trap './vmostafa stop safe --force >/dev/null 2>&1; rm -rf "${work:?}"' EXIT
 failed=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failed=1; }
@@ -14,9 +14,9 @@ fail() { echo "FAIL  $1"; failed=1; }
 ./build/sandbox || failed=1
 
 # A real VM
-./vmm run --name safe --no-net --kernel build/testos.bin --mem 32M \
+./vmostafa run --name safe --no-net --kernel build/testos.bin --mem 32M \
     --cmd "counter 0 100" >"$work/out" 2>&1 || cat "$work/out"
-pid=$(pgrep -f "vmm-run.*$work/vms/safe" | head -n 1)
+pid=$(pgrep -f "vmostafa-run.*$work/vms/safe" | head -n 1)
 limits=$(awk '$1 == "Seccomp:" || $1 == "NoNewPrivs:" || $1 == "CapEff:" ||
               $1 == "CapPrm:" { printf "%s%s ", $1, $2 }' "/proc/$pid/status")
 if [ "$limits" = "CapPrm:0000000000000000 CapEff:0000000000000000 NoNewPrivs:1 Seccomp:2 " ]; then

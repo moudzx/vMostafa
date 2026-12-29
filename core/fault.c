@@ -52,7 +52,7 @@ void fault_point(const char *point, int fd)
         return;
     snprintf(path, sizeof path, "%s/plan", getenv("VMM_FAULT"));
     unlink(path);
-    fprintf(stderr, "vmm-run: TEST: %s at %s\n", action, point);
+    fprintf(stderr, "vmostafa-run: TEST: %s at %s\n", action, point);
     if (strcmp(action, "cut") == 0) {
         shutdown(fd, SHUT_RDWR);
         return;

@@ -55,7 +55,7 @@ int cluster_refused(int answer, const char *text)
     char error[256];
     if (answer < 0)
         return fail(EXIT_FAILED, "the controller at %s does not answer. Is it "
-                                 "running? Try: vmm controller start",
+                                 "running? Try: vmostafa controller start",
                     self.controller);
     if (!json_get_text(text, "error", error, sizeof error))
         strcpy(error, "the controller refused");
@@ -111,7 +111,7 @@ int cluster_claim(const struct vm_config *c)
         return 0;
     if (!load_self())
         return fail(EXIT_REFUSED, "'%s' belongs to a cluster, but this host "
-                                  "does not. Run: vmm host start", c->name);
+                                  "does not. Run: vmostafa host start", c->name);
     struct cluster_request q = { .op = "claim", .vm = c->vm_id };
     int answer = cluster_ask(&self, &q, reply, sizeof reply);
     return answer == 1 ? 0 : refused(answer);
@@ -333,7 +333,7 @@ static void register_old_vms(void)
         if (cluster_register(&c, c.number) == 0)
             store_save(&c);
         else
-            fprintf(stderr, "vmm: so '%s' stays here and cannot move\n",
+            fprintf(stderr, "vmostafa: so '%s' stays here and cannot move\n",
                     c.name);
     }
 }
@@ -571,7 +571,7 @@ int command_hosts(int argc, char **argv)
     if (!known && lab_is_running())
         return command_in_lab(argc, argv);
     if (!known)
-        return fail(EXIT_FAILED, "this host has no cluster. Run: vmm host "
+        return fail(EXIT_FAILED, "this host has no cluster. Run: vmostafa host "
                                  "start --name NAME");
     struct cluster_request q = { .op = "list" };
     int answer = cluster_ask(&self, &q, reply, sizeof reply);
@@ -700,11 +700,11 @@ int command_migrate(int argc, char **argv)
     if (cancel)
         return client_ask(c.name, "cancel-migration", answer, sizeof answer);
     if (!load_self())
-        return fail(EXIT_FAILED, "this host has no cluster. Run: vmm host "
+        return fail(EXIT_FAILED, "this host has no cluster. Run: vmostafa host "
                                  "start --name NAME");
     if (c.vm_id == 0)
         return fail(EXIT_REFUSED, "'%s' is not known to the controller. Run "
-                                  "'vmm host stop' and 'vmm host start'",
+                                  "'vmostafa host stop' and 'vmostafa host start'",
                     c.name);
 
     host_file(CLUSTER_FILE, path);

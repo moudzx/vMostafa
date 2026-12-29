@@ -275,7 +275,7 @@ static void read_model(const char *folder)
         service_say("using the model %s", path);
     else
         add_event("model", "", "", "the model is damaged or made for another "
-                  "version of vmm. The rules go on without it");
+                  "version of vmostafa. The rules go on without it");
 }
 
 int automation_open(const char *folder, void (*decide)(const char *, ...))
@@ -455,7 +455,7 @@ const char *automation_why(FILE *f, const char *name)
         line(&l, "  - %s", h->verdict.evidence[i]);
     if (policy_is_marked(&policy, name))
         line(&l, "It is marked as sick, so it gets no VMs. If it is healthy "
-                 "again: vmm clear %s", name);
+                 "again: vmostafa clear %s", name);
     if (h->verdict.kind == NO_DATA || m->cpus == 0)
         return NULL;
     char *raw = NULL;

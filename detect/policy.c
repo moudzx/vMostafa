@@ -162,7 +162,7 @@ static void finish_order(struct policy *p, struct order *o, int state,
     if (o->what == LIMIT_VM) {
         if (state == ORDER_DONE)
             tell(p, "limit", o->from, o->name, "it may use %d%% of a processor "
-                 "now. To change that, on %s: vmm limit %s 100", o->percent,
+                 "now. To change that, on %s: vmostafa limit %s 100", o->percent,
                  o->from, o->name);
         else
             tell(p, "failed", o->from, o->name, "it could not be limited: %s",
@@ -244,7 +244,7 @@ static void check_moves(struct policy *p, const struct detect_host *hosts,
                 p->halted = true;
                 tell(p, "stopped", "", "", "two moves in a row did not help, "
                      "so the verdict may be wrong. Nothing moves "
-                     "automatically any more. To continue: vmm mode auto");
+                     "automatically any more. To continue: vmostafa mode auto");
             }
         }
     }
@@ -423,7 +423,7 @@ static void advise(struct policy *p, const struct detect_host *hosts,
                    const struct limits *l)
 {
     if (h->verdict.kind == NOISY) {
-        tell(p, "advice", h->name, h->verdict.vm, "limit it. On %s: vmm "
+        tell(p, "advice", h->name, h->verdict.vm, "limit it. On %s: vmostafa "
              "limit %s 50", h->name, h->verdict.vm);
         return;
     }
@@ -432,7 +432,7 @@ static void advise(struct policy *p, const struct detect_host *hosts,
         const struct detect_host *to = vm->id ? choose_host(p, hosts, count, h,
                                                             vm, l) : NULL;
         if (to)
-            tell(p, "advice", h->name, vm->name, "move it. On %s: vmm "
+            tell(p, "advice", h->name, vm->name, "move it. On %s: vmostafa "
                  "migrate %s --to %s", h->name, vm->name, to->name);
         else if (vm->id)
             tell(p, "alert", h->name, vm->name, "it should move, but no "
@@ -486,7 +486,7 @@ void policy_step(struct policy *p, struct detect_host *hosts, unsigned count,
             if (p->marked)
                 p->marked(p->context, h->name, true);
             tell(p, "marked", h->name, "", "it gets no more VMs. If it is "
-                 "healthy again: vmm clear %s", h->name);
+                 "healthy again: vmostafa clear %s", h->name);
         }
         struct mark *m = find_mark(p, h->name);
         if (m && p->mode == MODE_AUTO)

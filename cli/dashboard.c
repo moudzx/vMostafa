@@ -1,5 +1,5 @@
 /*
- * vmm dashboard: a web page that shows all hosts, why one of them is sick, and
+ * vmostafa dashboard: a web page that shows all hosts, why one of them is sick, and
  * what is being done about it.
  *
  * It listens on this computer only. Whoever wants to look has to know the
@@ -136,7 +136,7 @@ static bool add(const struct cluster *c, const char *name,
 }
 
 /*
- * vmm dashboard --state: all that the controller knows. This runs in a
+ * vmostafa dashboard --state: all that the controller knows. This runs in a
  * process of its own. In the lab, it runs next to the controller, where no
  * fault reaches it. That place is no host, so it uses the key of lab1.
  */
@@ -599,7 +599,7 @@ static int listen_here(void)
         port = ntohs(at.sin_port);           /* 0 means: any free one */
         return fd;
     }
-    fail(EXIT_FAILED, "cannot use port %u: %s. Try: vmm dashboard --port %u",
+    fail(EXIT_FAILED, "cannot use port %u: %s. Try: vmostafa dashboard --port %u",
          port, strerror(errno), port + 1);
     if (fd >= 0)
         close(fd);

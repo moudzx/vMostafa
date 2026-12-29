@@ -31,7 +31,7 @@ unsigned jobs_order(const char *body, const char **why);
 bool     jobs_result(unsigned id, int *code, char **text);
 void     jobs_print(FILE *f);            /* all of them, as JSON */
 
-/* Questions: "vmm list" and others that only look, asked again and again. */
+/* Questions: "vmostafa list" and others that only look, asked again and again. */
 struct question_job {
     int       pid, fd;                   /* pid 0: it does not run */
     long long started_ms, answered_ms;   /* 0: never */

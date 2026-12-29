@@ -23,7 +23,7 @@
 
 /* ---- Starting ------------------------------------------------------------ */
 
-/* The folder of this program, where vmm-run is too. */
+/* The folder of this program, where vmostafa-run is too. */
 void own_folder(char path[PATH_MAX])
 {
     ssize_t n = readlink("/proc/self/exe", path, PATH_MAX - 1);
@@ -96,7 +96,7 @@ static void print_messages(const char *name)
     free(text);
 }
 
-/* Start vmm-run in the background and wait until the guest runs. "restore"
+/* Start vmostafa-run in the background and wait until the guest runs. "restore"
  * is NULL for a normal start. */
 int start_vm(const struct vm_config *c, const struct restore *restore)
 {
@@ -106,7 +106,7 @@ int start_vm(const struct vm_config *c, const struct restore *restore)
     unsigned n = 0;
 
     own_folder(folder);
-    snprintf(program, sizeof program, "%.4000s/vmm-run", folder);
+    snprintf(program, sizeof program, "%.4000s/vmostafa-run", folder);
     store_folder(c->name, folder);
     store_file(c->name, MESSAGES, messages);
 
@@ -114,8 +114,8 @@ int start_vm(const struct vm_config *c, const struct restore *restore)
     if (restore)
         network = restore->has_net;
     else if (c->network && !network)
-        fprintf(stderr, "vmm: the network is not ready, so '%s' starts "
-                        "without it. Run: sudo vmm network up\n", c->name);
+        fprintf(stderr, "vmostafa: the network is not ready, so '%s' starts "
+                        "without it. Run: sudo vmostafa network up\n", c->name);
     build_command(c, network, command, sizeof command);
     snprintf(cpu, sizeof cpu, "%u", c->cpu);
 
@@ -193,7 +193,7 @@ int start_vm(const struct vm_config *c, const struct restore *restore)
         if (chdir("/") < 0)
             _exit(127);
         execv(program, (char *const *)argv);
-        dprintf(2, "vmm: cannot start %s: %s\n", program, strerror(errno));
+        dprintf(2, "vmostafa: cannot start %s: %s\n", program, strerror(errno));
         _exit(127);
     }
     close(ready[1]);
@@ -394,7 +394,7 @@ int command_run(int argc, char **argv)
         return result;
     if (store_exists(c.name))
         return fail(EXIT_REFUSED, "a VM named '%s' exists already. Start it "
-                                  "with: vmm start %s", c.name, c.name);
+                                  "with: vmostafa start %s", c.name, c.name);
     c.number = c.identity = free_number();
     if (c.number == 0)
         return fail(EXIT_FAILED, "there can be at most %d VMs", MOST_VMS);
@@ -712,7 +712,7 @@ int command_restore(int argc, char **argv)
                                   "Delete that VM, or add --no-net");
     if (plugged && !network_is_up(c->number)) {
         plugged = false;
-        fprintf(stderr, "vmm: the network is not ready, so '%s' continues "
+        fprintf(stderr, "vmostafa: the network is not ready, so '%s' continues "
                         "without it\n", c->name);
     }
     if (!own_number && (c->number = free_number()) == 0)
@@ -874,7 +874,7 @@ int command_list(int argc, char **argv)
     if (json)
         putchar('[');
     else if (count == 0)
-        puts("There are no VMs. Create one with: vmm run --name NAME");
+        puts("There are no VMs. Create one with: vmostafa run --name NAME");
     else
         printf("%-20s %-9s %-8s %-6s %-14s %s\n", "NAME", "STATE", "MEMORY",
                "CPU", "ADDRESS", "UPTIME");
@@ -1046,7 +1046,7 @@ int command_stop(int argc, char **argv)
         }
         nanosleep(&(struct timespec){ .tv_nsec = 20000000 }, NULL);
     }
-    return fail(EXIT_FAILED, "'%s' does not stop. Try: vmm stop %s --force",
+    return fail(EXIT_FAILED, "'%s' does not stop. Try: vmostafa stop %s --force",
                 c.name, c.name);
 }
 
@@ -1075,7 +1075,7 @@ int command_delete(int argc, char **argv)
     if (result || (result = store_lock()))
         return result;
     if (store_is_running(c.name))
-        return fail(EXIT_REFUSED, "'%s' is running. First: vmm stop %s",
+        return fail(EXIT_REFUSED, "'%s' is running. First: vmostafa stop %s",
                     c.name, c.name);
     bool disks = values[1] && c.disk_count > 0;
     for (unsigned i = 0; disks && i < c.disk_count; i++)

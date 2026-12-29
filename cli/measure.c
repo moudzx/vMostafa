@@ -651,7 +651,7 @@ static void watch_tasks(struct host_measure *m)
                 service_say("order %lld: %s", t->id, t->text);
             }
         }
-        const char *text = strncmp(t->text, "vmm: ", 5) == 0 ? t->text + 5
+        const char *text = strncmp(t->text, "vmostafa: ", 5) == 0 ? t->text + 5
                                                              : t->text;
         m->order[i].id = t->id;
         m->order[i].state = t->state;
@@ -682,9 +682,9 @@ static void do_order(const char *answer)
         return;
     snprintf(percent_text, sizeof percent_text, "%lld", percent);
     /* It suffers here. So a longer pause is better than to stay. */
-    char *move[] = { "vmm", "migrate", name, "--to", to, "--at-most", "2000",
+    char *move[] = { "vmostafa", "migrate", name, "--to", to, "--at-most", "2000",
                      NULL };
-    char *limit[] = { "vmm", "limit", name, percent_text, NULL };
+    char *limit[] = { "vmostafa", "limit", name, percent_text, NULL };
     pid_t child = fork();
     if (child == 0) {
         sigset_t none;

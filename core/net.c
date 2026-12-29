@@ -385,7 +385,7 @@ static int open_one_tap(struct net *n, const char *name)
                              name);
         if (errno == EPERM)
             return error_msg("there is no network interface %s for you: "
-                             "run 'sudo vmm network up'", name);
+                             "run 'sudo vmostafa network up'", name);
         return error_msg("cannot use the network interface %s: %s", name,
                          strerror(errno));
     }

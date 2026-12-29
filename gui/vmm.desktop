@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=vmm
+Name=vMostafa
 Comment=Create, move and watch virtual machines
-Exec=vmm-gui
+Exec=vmostafa-gui
 Icon=vmm
 Terminal=false
 Categories=System;Emulator;
-Keywords=virtual;machine;hypervisor;
+Keywords=virtual;machine;hypervisor;vmm;
 StartupWMClass=vmm

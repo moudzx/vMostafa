@@ -6,7 +6,7 @@
 mkdir -p "$work/shared" "$work/fault"
 truncate -s 8M "$work/shared/own.img"
 export VMM_FAULT=$work/fault
-VMM=build/faults/vmm
+VMM=build/faults/vmostafa
 vmm=$VMM
 on B stop idle --force
 on A run --name guest --no-net --kernel $testos --mem 16M \
