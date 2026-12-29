@@ -2,8 +2,7 @@
 
 # vMostafa
 
-**A small hypervisor for Linux that notices when a host is sick but not dead, and
-moves its virtual machines to a healthy host while they keep running.**
+**A hypervisor for Linux, written in C, that runs and protects virtual machines (VMs) from gray failures.**
 
 ![The window, with two running VMs and a snapshot](doc/images/gui.png)
 
