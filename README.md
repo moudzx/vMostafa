@@ -1,3 +1,5 @@
+<img src="gui/vmm.svg" width="96" alt="The logo of vMostafa">
+
 # vMostafa
 
 **A small hypervisor for Linux that notices when a host is sick but not dead, and
