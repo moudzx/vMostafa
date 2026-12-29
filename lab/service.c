@@ -2,8 +2,8 @@
  * The service behind the lab. It runs as root, because only root can create
  * networks, disks and limits. Everything else runs as the normal user.
  *
- *                 switch (10.77.0.1): the controller, and all clients
- *                 /          |          \
+ *                 switch (10.77.0.1): the controller, and all clients. The
+ *                 /          |          \        controller can also run on a host
  *             lab1         lab2         lab3        (10.77.0.2, .3, .4)
  *
  * A host is made of parts that Linux has anyway:
@@ -78,6 +78,10 @@ struct active {
     long long next_ms;                       /* disk stall: the next change */
     bool      standing;                      /* ... and is it standing now? */
 };
+struct plan {                                /* a fault that comes later */
+    long long at_ms;                         /* 0: there is no plan */
+    double    strength, seconds;
+};
 struct host {
     char      name[16];
     int       net_fd, mount_fd;              /* its namespaces */
@@ -86,6 +90,7 @@ struct host {
     long long restart_ms;
     char      cpus[256];                     /* "" : no cores of its own */
     struct active faults[LAB_FAULTS];
+    struct plan   plans[LAB_FAULTS];
 };
 struct disk {
     char      name[33];
@@ -427,6 +432,17 @@ static void choose_cores(void)
     }
 }
 
+/* Would each host get cores of its own? This is for somebody who only plans a
+ * lab: the service itself never asks. */
+bool lab_has_cores(unsigned count, unsigned cpus)
+{
+    lab.hosts = count;
+    lab.cpus = cpus;
+    memset(hosts, 0, sizeof hosts);
+    choose_cores();
+    return hosts[1].cpus[0] != '\0';
+}
+
 static bool create_network(void)
 {
     static const char *const batch[] = { "ip", "-batch", "-", NULL };
@@ -624,6 +640,15 @@ static int work_on_faults(void)
         struct host *h = &hosts[i];
         for (unsigned t = 0; t < LAB_FAULTS; t++) {
             struct active *a = &h->faults[t];
+            struct plan plan = h->plans[t];
+            if (plan.at_ms && now >= plan.at_ms) {
+                memset(&h->plans[t], 0, sizeof plan);
+                if (!inject(h, (enum lab_fault)t, plan.strength, plan.seconds))
+                    service_say("%s: Linux refused %s: %s", h->name,
+                                lab_faults[t].name, strerror(errno));
+            } else if (plan.at_ms && plan.at_ms < next) {
+                next = plan.at_ms;
+            }
             if (a->id && a->until_ms && now >= a->until_ms)
                 clear_fault(h, (enum lab_fault)t);
             if (a->id && a->next_ms && now >= a->next_ms) {
@@ -874,18 +899,18 @@ static void run_program(struct request *r)
 
 static void do_inject(struct request *r)
 {
-    /* inject HOST FAULT STRENGTH SECONDS */
+    /* inject HOST FAULT STRENGTH SECONDS AFTER */
     unsigned type;
-    for (type = 0; r->count == 5 && type < LAB_FAULTS; type++)
+    for (type = 0; r->count == 6 && type < LAB_FAULTS; type++)
         if (strcmp(lab_faults[type].name, r->word[2]) == 0)
             break;
-    if (r->count != 5 || type == LAB_FAULTS) {
+    if (r->count != 6 || type == LAB_FAULTS) {
         answer(r->fd, EXIT_USAGE, "there is no such fault. See: vmm fault");
         return;
     }
     const struct lab_fault_type *t = &lab_faults[type];
     char *end;
-    double strength = strtod(r->word[3], &end), seconds;
+    double strength = strtod(r->word[3], &end), seconds, after;
     for (unsigned i = 0; i < 3; i++)
         if (strcmp(r->word[3], levels[i]) == 0) {
             strength = t->level[i];
@@ -899,7 +924,9 @@ static void do_inject(struct request *r)
         return;
     }
     seconds = strtod(r->word[4], &end);
-    if (*end || !(seconds >= 0) || !(seconds <= 1e7)) {
+    bool number = !*end && seconds >= 0 && seconds <= 1e7;
+    after = strtod(r->word[5], &end);
+    if (!number || *end || !(after >= 0) || !(after <= 1e7)) {
         answer(r->fd, EXIT_USAGE, "this is not a number of seconds");
         return;
     }
@@ -908,6 +935,14 @@ static void do_inject(struct request *r)
         if (!all && strcmp(hosts[i].name, r->word[1]) != 0)
             continue;
         found = true;
+        /* A new order replaces an old plan. */
+        struct plan *plan = &hosts[i].plans[type];
+        memset(plan, 0, sizeof *plan);
+        if (after > 0) {
+            *plan = (struct plan){ now_ms() + (long long)(after * 1000),
+                                   strength, seconds };
+            continue;
+        }
         if (!inject(&hosts[i], (enum lab_fault)type, strength, seconds)) {
             answer(r->fd, EXIT_FAILED, "Linux refused: %s", strerror(errno));
             return;
@@ -916,6 +951,9 @@ static void do_inject(struct request *r)
     if (!found)
         answer(r->fd, EXIT_NOT_FOUND, "there is no host named '%s'",
                r->word[1]);
+    else if (after > 0)
+        answer(r->fd, EXIT_OK, "%s will have %s in %g seconds: %g %s",
+               r->word[1], t->name, after, strength, t->unit);
     else if (seconds > 0)
         answer(r->fd, EXIT_OK, "%s has %s now: %g %s, for %g seconds",
                r->word[1], t->name, strength, t->unit, seconds);
@@ -932,6 +970,7 @@ static void do_clear(struct request *r)
         if (!all && strcmp(hosts[i].name, name) != 0)
             continue;
         found = true;
+        memset(hosts[i].plans, 0, sizeof hosts[i].plans);
         for (unsigned t = 0; t < LAB_FAULTS; t++)
             ok = clear_fault(&hosts[i], (enum lab_fault)t) && ok;
     }
@@ -947,7 +986,7 @@ static void do_clear(struct request *r)
 
 static void do_status(struct request *r)
 {
-    char text[6000];
+    char text[8000];
     size_t n = (size_t)snprintf(text, sizeof text, "%-8s %-12s %-14s %-9s %s\n",
                                 "HOST", "ADDRESS", "PROCESSORS", "MEMORY",
                                 "FAULTS");
@@ -970,11 +1009,20 @@ static void do_status(struct request *r)
                                       lab_faults[t].name,
                                       h->faults[t].strength,
                                       lab_faults[t].unit);
-        n += (size_t)snprintf(text + n, sizeof text - n, "%s\n",
+        n += (size_t)snprintf(text + n, sizeof text - n, "%s",
                               count ? "" : " healthy");
+        for (unsigned t = 0; t < LAB_FAULTS; t++)
+            if (h->plans[t].at_ms)
+                n += (size_t)snprintf(text + n, sizeof text - n,
+                                      " (in %lld s: %s %g %s)",
+                                      (h->plans[t].at_ms - now_ms()) / 1000 + 1,
+                                      lab_faults[t].name, h->plans[t].strength,
+                                      lab_faults[t].unit);
+        n += (size_t)snprintf(text + n, sizeof text - n, "\n");
     }
     unsigned count = 0;
-    n += (size_t)snprintf(text + n, sizeof text - n, "Disks:");
+    n += (size_t)snprintf(text + n, sizeof text - n, "Controller: %s\nDisks:",
+                          hosts[lab.controller].name);
     for (unsigned i = 0; i < MOST_DISKS_LAB && n < sizeof text - 64; i++)
         if (disks[i].name[0])
             n += (size_t)snprintf(text + n, sizeof text - n, "%s%s",
@@ -1090,15 +1138,15 @@ static void handle(int fd)
 
 /* ---- The services inside the lab ----------------------------------------- */
 
-/* Start the controller (for the switch) or the service of a host. If they
- * end, they are started again. */
+/* Start the controller (its place in the list is that of the switch) or the
+ * service of a host. If they end, they are started again. */
 static void start_service(struct host *h)
 {
     h->service = start_child();
     if (h->service != 0)
         return;
-    char path[PATH_MAX], address[32], memory[32];
-    become_user(h, "/", NULL);
+    char path[PATH_MAX], address[32], memory[32], controller[32];
+    become_user(h == &hosts[0] ? &hosts[lab.controller] : h, "/", NULL);
     prctl(PR_SET_PDEATHSIG, SIGKILL);        /* it was reset with the user */
     snprintf(path, sizeof path, "%.3900s/%s.log", lab.folder, h->name);
     int log = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
@@ -1109,12 +1157,14 @@ static void start_service(struct host *h)
     snprintf(address, sizeof address, NET_PREFIX "%u",
              (unsigned)(h - hosts) + 1);
     snprintf(memory, sizeof memory, "%uM", lab.memory_mb);
+    snprintf(controller, sizeof controller, NET_PREFIX "%u:" PORT,
+             lab.controller + 1);
     if (h == &hosts[0])
         execl(lab.program, "vmm", "controller", "run", "--listen",
-              NET_PREFIX "1:" PORT, (char *)NULL);
+              controller, (char *)NULL);
     else
         execl(lab.program, "vmm", "host", "run", "--name", h->name,
-              "--controller", NET_PREFIX "1:" PORT, "--listen", address,
+              "--controller", controller, "--listen", address,
               "--mem", memory, (char *)NULL);
     _exit(127);
 }

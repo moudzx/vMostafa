@@ -61,7 +61,14 @@ To see all this in a window instead, start `./vmm-gui`.
 
 `vmm` is about computers that are sick but not dead: they still answer, but
 everything on them is slow. To try that without breaking anything, the lab
-simulates three hosts:
+simulates several hosts.
+
+**The easy way:** start `./vmm-gui`, press **Set up a lab**, and then **Start the
+lab**. After the password, three hosts with busy VMs appear. After 30 seconds,
+`lab1` gets slow disks, and the VM that needs its disk leaves by itself. Everything
+can be changed in the form. **Stop the lab** removes it again.
+
+**At the terminal**, step by step:
 
 ```bash
 sudo ./vmm lab up

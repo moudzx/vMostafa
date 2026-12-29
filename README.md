@@ -80,8 +80,8 @@ selftest: 20 passed, 0 failed
 make menu           # once: an icon in the menu, for you only
 ```
 
-It can do most of what the commands below can. If a lab is running, it can also
-make its hosts sick. More in [milestone 11b](doc/m11b-gui.md).
+It can do most of what the commands below can. **Set up a lab** starts simulated
+hosts with busy VMs, the way you want them, and makes some of them sick. More in [milestone 11b](doc/m11b-gui.md).
 
 ## Virtual machines
 
@@ -182,7 +182,9 @@ lab:
 
 ### The fault lab
 
-Three simulated hosts on this computer, which can be made sick on purpose:
+Simulated hosts on this computer, which can be made sick on purpose. The quickest
+way is **Set up a lab** in the window, or `./vmm lab setup` at the terminal. Step by
+step:
 
 ```bash
 sudo ./vmm lab up

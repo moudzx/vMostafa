@@ -259,6 +259,10 @@ static void answer_state(int fd)
         }
         fputc('}', f);
     }
+    struct lab_computer computer;
+    lab_look(&computer);
+    json_number(f, &first, "cpus", computer.cpus);
+    json_number(f, &first, "memory_mb", computer.memory_mb);
     fputs(", ", f);
     jobs_print_files(f);
     fputs(", \"jobs\": ", f);
@@ -316,6 +320,19 @@ static bool answer_console(int fd, unsigned id, unsigned long long from,
              ended);
     answer_with(fd, "200 OK", "application/octet-stream", more, data, size);
     return true;
+}
+
+static void answer_setup(int fd, const char *body)
+{
+    char *text = NULL;
+    size_t size;
+    FILE *f = open_memstream(&text, &size);
+    if (!f)
+        return;
+    jobs_print_setup(f, body);
+    if (fclose(f) == 0)
+        answer(fd, "200 OK", "application/json", text, size);
+    free(text);
 }
 
 static void answer_number(int fd, const char *name, unsigned number)
@@ -455,6 +472,9 @@ static bool serve_request(struct client *c)
         if (c->id)
             return false;
         answer_error(c->fd, "400 Bad Request", why);
+    } else if (post && strcmp(path, "/api/lab") == 0) {
+        c->text[(size_t)(body - c->text) + size] = '\0';
+        answer_setup(c->fd, body);
     } else if ((get || post) && strncmp(path, "/api/console", 12) == 0) {
         c->text[(size_t)(body - c->text) + size] = '\0';
         return serve_console(c, path + 12, post, body, size);

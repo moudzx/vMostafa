@@ -141,9 +141,15 @@ int lab_run(const char *host, int argc, char **argv)
 
 /* ---- vmm lab ------------------------------------------------------------- */
 
-static int read_owner(struct lab_options *lab)
+/* "sudo" tells who has called it, and the password window (pkexec) does, too.
+ * Without root rights, nobody else can be the owner. */
+int lab_owner(struct lab_options *lab)
 {
     const char *uid = getenv("SUDO_UID"), *own = getenv("VMM_LAB_HOME");
+    if (!uid || !*uid)
+        uid = getenv("PKEXEC_UID");
+    if (geteuid() != 0)
+        uid = NULL;
     struct passwd *entry =
         getpwuid(uid && *uid ? (uid_t)strtoul(uid, NULL, 10) : getuid());
     if (!entry)
@@ -193,6 +199,8 @@ static int lab_up(int argc, char **argv)
         { "hosts", required_argument, NULL, 'n' },
         { "cpus",  required_argument, NULL, 'c' },
         { "mem",   required_argument, NULL, 'm' },
+        { "controller", required_argument, NULL, 'o' },
+        { "folder", required_argument, NULL, 'f' },
         { NULL, 0, NULL, 0 },
     };
     static struct lab_options lab;
@@ -206,7 +214,14 @@ static int lab_up(int argc, char **argv)
         if (option == '?')
             return EXIT_USAGE;
         value = strtoul(optarg, &end, 10);
-        if (option == 'n' && !*end && value >= 1 && value <= LAB_MOST)
+        /* The password window forgets VMM_LAB_HOME, so this is the same. */
+        if (option == 'f' && *optarg == '/' &&
+            setenv("VMM_LAB_HOME", optarg, 1) == 0)
+            continue;
+        if (option == 'o' && strncmp(optarg, "lab", 3) == 0 &&
+            optarg[3] >= '1' && optarg[3] <= '0' + LAB_MOST && !optarg[4])
+            lab.controller = (unsigned)(optarg[3] - '0');
+        else if (option == 'n' && !*end && value >= 1 && value <= LAB_MOST)
             lab.hosts = (unsigned)value;
         else if (option == 'c' && !*end && value >= 1 && value <= 64)
             lab.cpus = (unsigned)value;
@@ -215,14 +230,20 @@ static int lab_up(int argc, char **argv)
             lab.memory_mb = (unsigned)(*end == 'G' ? value * 1024 : value);
         else
             return fail(EXIT_USAGE, "--hosts needs 1 to %d, --cpus 1 to 64, "
-                                    "and --mem a size such as 2G", LAB_MOST);
+                                    "--mem a size such as 2G, and "
+                                    "--controller a host such as lab1",
+                        LAB_MOST);
     }
     if (optind != argc)
         return EXIT_USAGE;
+    if (lab.controller > lab.hosts)
+        return fail(EXIT_USAGE, "the controller cannot run on lab%u: there "
+                                "are only %u hosts", lab.controller,
+                    lab.hosts);
     if (geteuid() != 0)
         return fail(EXIT_FAILED, "this needs root rights. Run: sudo vmm lab "
                                  "up");
-    if ((result = read_owner(&lab)))
+    if ((result = lab_owner(&lab)))
         return result;
     if (mkdir(LAB_RUN, 0755) < 0 && errno != EEXIST)
         return fail(EXIT_FAILED, "cannot create %s: %s", LAB_RUN,
@@ -267,7 +288,7 @@ static int lab_down(bool force)
             char name[16], path[PATH_MAX];
             static struct lab_options lab;
             snprintf(name, sizeof name, "lab%u", i);
-            if (read_owner(&lab))
+            if (lab_owner(&lab))
                 return EXIT_FAILED;
             snprintf(path, sizeof path, "/sys/fs/cgroup/vmm-lab/%s", name);
             if (access(path, F_OK) < 0)
@@ -348,7 +369,7 @@ static int lab_disk(int argc, char **argv)
     if (size) {
         /* A new, empty image, with a file system so that Linux can use it. */
         static struct lab_options lab;
-        if (read_owner(&lab))
+        if (lab_owner(&lab))
             return EXIT_FAILED;
         snprintf(path, sizeof path, "%.3900s/%s.img", lab.folder,
                  argv[optind]);
@@ -367,25 +388,42 @@ static int lab_disk(int argc, char **argv)
     return result;
 }
 
+/* With "sudo", files would belong to root, and the lab could not use them. */
+int lab_be_owner(void)
+{
+    static struct lab_options lab;
+    if (geteuid() != 0)
+        return EXIT_OK;
+    int result = lab_owner(&lab);
+    if (result)
+        return result;
+    return lab.uid == 0 || (initgroups(lab.user, lab.gid) == 0 &&
+                            setgid(lab.gid) == 0 && setuid(lab.uid) == 0)
+               ? EXIT_OK : fail(EXIT_FAILED, "cannot change the user");
+}
+
 int command_lab(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "";
     if (strcmp(what, "up") == 0)
         return lab_up(argc - 1, argv + 1);
+    if (strcmp(what, "setup") == 0)
+        return lab_setup(argc - 1, argv + 1);
     if (strcmp(what, "down") == 0 &&
         (argc == 2 || (argc == 3 && strcmp(argv[2], "--force") == 0)))
         return lab_down(argc == 3);
-    /* Nothing below needs root rights. With "sudo", files would belong to
-     * root, and the lab could not use them. */
-    if (geteuid() == 0) {
-        static struct lab_options lab;
-        int result = read_owner(&lab);
-        if (result)
-            return result;
-        if (lab.uid != 0 && (initgroups(lab.user, lab.gid) < 0 ||
-                             setgid(lab.gid) < 0 || setuid(lab.uid) < 0))
-            return fail(EXIT_FAILED, "cannot change the user");
+    /* Nothing below needs root rights. */
+    int result = lab_be_owner();
+    if (result)
+        return result;
+    if (strcmp(what, "down") == 0 && argc == 3 &&
+        strcmp(argv[2], "--demo") == 0) {
+        result = lab_remove_demo();
+        int other = lab_down(false);
+        return other ? other : result;
     }
+    if (strcmp(what, "forget") == 0 && argc == 4)
+        return lab_forget(argv[2], argv[3]);
     if (strcmp(what, "status") == 0 && argc == 2) {
         const char *words[] = { "status" };
         return lab_ask(words, 1, NULL, 0);
@@ -407,7 +445,7 @@ bool lab_is_running(void)
 int lab_disk_path(const char *name, char path[PATH_MAX], char file[PATH_MAX])
 {
     static struct lab_options lab;
-    int result = read_owner(&lab);
+    int result = lab_owner(&lab);
     snprintf(path, PATH_MAX, "%.3900s/disks/%s", lab.folder, name);
     snprintf(file, PATH_MAX, "%.3900s/%s.img", lab.folder, name);
     return result;
@@ -446,11 +484,16 @@ int command_fault(int argc, char **argv)
         const char *words[] = { "clear", argc == 3 ? argv[2] : "all" };
         return lab_ask(words, 2, NULL, 0);
     }
-    if (strcmp(what, "inject") == 0 &&
-        (argc == 5 || (argc == 7 && strcmp(argv[5], "--for") == 0))) {
-        const char *words[] = { "inject", argv[2], argv[3], argv[4],
-                                argc == 7 ? argv[6] : "0" };
-        return lab_ask(words, 5, NULL, 0);
+    if (strcmp(what, "inject") == 0 && argc >= 5 && argc % 2 == 1) {
+        const char *words[] = { "inject", argv[2], argv[3], argv[4], "0", "0" };
+        for (int i = 5; i < argc; i += 2)
+            if (strcmp(argv[i], "--for") == 0)
+                words[4] = argv[i + 1];
+            else if (strcmp(argv[i], "--after") == 0)
+                words[5] = argv[i + 1];
+            else
+                return EXIT_USAGE;
+        return lab_ask(words, 6, NULL, 0);
     }
     return EXIT_USAGE;
 }

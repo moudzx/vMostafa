@@ -251,15 +251,23 @@ if [ "$(awk '/SwapFree/ { print $2 }' /proc/meminfo)" -gt 200000 ]; then
     before=$(cat $group/memory.current)
     v fault inject lab2 memory severe
     sleep 3
+    limit=$(cat $group/memory.high)
     during=$(cat $group/memory.current)
     moved=$(cat $group/memory.swap.current)
     v fault clear
     pkill -f "labprobe use"
-    check memory "$(awk -v a="$during" -v b="$before" 'BEGIN {
-        printf "%.0f", 100 * a / b }')" 70 10 3
+    # The limit must be exact, and the host must stay below it. How far below,
+    # Linux decides: it often takes more than it has to, down to 53% here.
+    check "memory limit" "$(awk -v a="$limit" -v b="$before" 'BEGIN {
+        printf "%.0f", 100 * a / b }')" 70 0 2
+    left=$(awk -v a="$during" -v b="$before" 'BEGIN {
+        printf "%.0f", 100 * a / b }')
+    report="$report, in use $left"
+    [ "$left" -ge 35 ] && [ "$left" -le 72 ] ||
+        { ok=0; echo "      $left% of the memory is still in use"; }
     [ "$moved" -gt 20000000 ] ||
         { ok=0; echo "      only $moved bytes went to the swap space"; }
-    result "30% of the memory taken, percent left"
+    result "30% of the memory taken, percent allowed"
 else
     echo "INFO  no swap space, so the memory fault was not tested"
 fi

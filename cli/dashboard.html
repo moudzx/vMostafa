@@ -136,6 +136,26 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 #keys { width: 100%; height: 36px; margin-top: 8px; resize: none; padding: 6px;
   font: 14px/20px ui-monospace, monospace; border-radius: 6px; color: inherit;
   background: var(--back); border: 1px solid var(--soft); }
+#setup { width: min(720px, calc(100vw - 24px)); }
+#setup .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+#setup .field { grid-template-columns: 1fr 1fr; }
+#setup td, #setup th { text-align: left; }
+#setup td:nth-child(2) { width: 84px; }
+#setup table input, #setup table select { font: inherit; width: 100%;
+  padding: 4px 6px; color: inherit; background: var(--back);
+  border: 1px solid var(--soft); border-radius: 6px; }
+#setup table :focus-visible { outline: 3px solid var(--mark); }
+#setup [aria-invalid=true] { border: 2px solid var(--bad); }
+#l-about { margin: -8px 0 14px; white-space: normal; }
+#setup table select { min-width: 150px; }
+#l-hosts { margin: 6px 0 14px; }
+#l-plan { border-radius: 6px; background: var(--back); padding: 10px 14px;
+  margin-top: 6px; }
+#l-plan ul { margin: 6px 0 0; padding-left: 18px; }
+#l-plan:empty { display: none; }
+@media (max-width: 620px) {
+  #setup .pair { grid-template-columns: 1fr; }
+}
 @media (max-width: 520px) {
   .field, dl { grid-template-columns: 1fr; }
   .field.check { grid-template-columns: auto 1fr; }
@@ -163,6 +183,8 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
         <label><input type="radio" name="mode" value="auto"> Move VMs</label>
       </div>
     </fieldset>
+    <button id="lab-up" hidden>Set up a lab</button>
+    <button id="lab-down" hidden>Stop the lab</button>
     <button id="new" class="main" hidden>New VM</button>
     </div>
   </header>
@@ -274,6 +296,52 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
   <p class="error" role="alert"></p>
   <div class="buttons right"><button class="cancel">Cancel</button>
     <button class="main go">Make it sick</button></div>
+</dialog>
+
+<dialog id="setup" aria-labelledby="l-title">
+  <h2 id="l-title">Set up a lab</h2>
+  <p class="small" id="l-about">Simulated hosts on this computer, with VMs that
+    have work to do. Creating them needs your password.</p>
+  <div class="pair">
+  <div class="field"><label for="l-count">Hosts</label>
+    <input type="number" id="l-count" data-option="hosts" min="1" max="8"
+      value="3"></div>
+  <div class="field"><label for="l-controller">Controller runs</label>
+    <select id="l-controller" data-option="controller"></select></div>
+  <div class="field"><label for="l-cpus">Processors per host</label>
+    <input type="number" id="l-cpus" data-option="cpus" min="1" value="2"></div>
+  <div class="field"><label for="l-memory">Memory per host (GB)</label>
+    <input type="number" id="l-memory" data-option="mem" min="0.25" step="0.25"
+      value="2"></div>
+  <div class="field"><label for="l-work">The VMs work with</label>
+    <select id="l-work" data-option="work">
+      <option value="mixed">A mixture</option>
+      <option value="disk">Disk and network</option>
+      <option value="cpu">Processor</option>
+      <option value="memory">Memory</option>
+      <option value="nothing">Nothing</option></select></div>
+  <div class="field"><label for="l-mode">When a host is sick</label>
+    <select id="l-mode" data-option="mode">
+      <option value="off">Do nothing</option>
+      <option value="advise">Give advice</option>
+      <option value="auto" selected>Move its VMs</option></select></div>
+  </div>
+  <div class="scroll" id="l-hosts" tabindex="0" aria-label="Hosts of the lab">
+    <table><thead><tr><th scope="col">Host</th><th scope="col">VMs</th>
+      <th scope="col">Sickness</th><th scope="col">How much</th></tr></thead>
+      <tbody id="l-rows"></tbody></table></div>
+  <div class="pair" id="l-times">
+  <div class="field"><label for="l-after">Sick after (seconds)</label>
+    <input type="number" id="l-after" data-option="after" min="0" value="30"></div>
+  <div class="field"><label for="l-for">For how long (seconds)</label>
+    <input type="number" id="l-for" data-option="for" min="0" value="120"
+      aria-describedby="l-until"></div>
+  </div>
+  <p class="small" id="l-until">0 seconds long means: until you heal it.</p>
+  <div id="l-plan" role="status"></div>
+  <p class="error" role="alert"></p>
+  <div class="buttons right"><button class="cancel">Cancel</button>
+    <button class="main go">Start the lab</button></div>
 </dialog>
 
 <dialog id="sure" aria-labelledby="s-title">
@@ -500,7 +568,8 @@ function showHost(name, address, online, health, why, managed) {
   const [style, text] = kind(online, health);
   c.box.className = "host " + style;
   say(c.state, text);
-  say(c.address, address);
+  say(c.address, address + (last.kind === "lab" && controllerPlace() === name
+    ? ", the controller runs here" : ""));
   const lines = [];
   let slowdown = {}, slow = {}, table = false;
   for (let i = 1; why && why["line" + i] !== undefined; i++) {
@@ -549,15 +618,27 @@ function showHost(name, address, online, health, why, managed) {
       on && slow[vm] ? [slowdown[vm] === "-" ? "slow" : slowdown[vm] + " slow",
         "slow"] : [on && slowdown[vm] || "–"]] };
   }));
-  const ill = faultsOf(name);
+  const ill = faultsOf(name), later = plannedFor(name);
   c.lab.hidden = last.kind !== "lab";
-  say(c.faults, ill.length ? "Made sick: " + ill.join(", ") : "");
-  c.heal.hidden = ill.length === 0;
+  say(c.faults, [ill.length ? "Made sick: " + ill.join(", ") : "", ...later]
+    .filter(Boolean).join(". "));
+  c.heal.hidden = ill.length + later.length === 0;
+  say(c.heal, ill.length ? "Heal" : "Keep it healthy");
 }
 
 // "vmm lab status" is a table for people
+const labLine = host => (last.lab || "").split("\n").find(l =>
+  l.startsWith(host + " ")) || "";
+function plannedFor(host) {
+  return [...labLine(host).matchAll(/\(in (\d+) s: ([^)]*)\)/g)].map(m =>
+    `In ${m[1]} s: ${m[2]}`);
+}
+function controllerPlace() {
+  const m = (last.lab || "").match(/^Controller: (lab\d)$/m);
+  return m ? m[1] : "";
+}
 function faultsOf(host) {
-  const line = (last.lab || "").split("\n").find(l => l.startsWith(host + " "));
+  const line = labLine(host).replace(/\(.*?\)/g, "");
   return line ? line.match(/(disk-delay|disk-stall|packet-loss|net-delay|cpu|memory) [\d.e+-]+ (ms|% left|% taken|%)/g) || [] : [];
 }
 function labDisks() {
@@ -616,6 +697,11 @@ function show(state) {
   showSnapshots();
   const own_vms = state.here || [];
   $("new").hidden = false;
+  // While one of them works, neither is possible.
+  const busy = state.jobs.some(j => j.running && j.op.startsWith("lab-"));
+  $("lab-up").hidden = state.kind !== "alone";
+  $("lab-down").hidden = state.kind !== "lab";
+  $("lab-up").disabled = $("lab-down").disabled = busy;
   if (state.cluster) showCluster(state.cluster);
   else if (state.kind === "alone") {
     for (const name in cards) { cards[name].box.remove(); delete cards[name]; }
@@ -698,6 +784,7 @@ const DOING = { start: "Starting", stop: "Stopping", kill: "Turning off",
   create: "Creating", migrate: "Moving", cancel: "Stopping the move of",
   snapshot: "Saving", restore: "Restoring", forget: "Deleting the snapshot",
   limit: "Limiting", inject: "Making sick", heal: "Healing",
+  "lab-up": "Setting up", "lab-down": "Stopping",
   clear: "Clearing the mark of", mode: "Changing the mode to" };
 const tasks = {}, doneAt = {};
 function showTasks() {
@@ -725,8 +812,10 @@ function showTasks() {
     const doing = `${DOING[j.op] || j.op} ${j.name}`;
     const p = j.text.match(/Round (\d+): (\d+) MB sent, (\d+) MB left/);
     const failed = !j.running && j.code;
+    const step = j.op.startsWith("lab-") ? clean(j.text.split("\n").pop()) : "";
     t.li.className = failed ? "failed" : "";
-    say(t.text, j.running ? doing + (p ? `: ${p[2]} MB sent, ${p[3]} MB left` : "")
+    say(t.text, j.running ? doing + (p ? `: ${p[2]} MB sent, ${p[3]} MB left`
+        : step ? ". " + step : "")
       : failed ? `${doing} did not work: ${clean(j.text) || "no reason given"}.`
       : clean(j.text) || doing + ": done");
     t.bar.hidden = !(j.running && p);
@@ -859,6 +948,106 @@ function openFault(name) {
 }
 setUp("fault", () => ({ op: "inject", name: sickHost, fault: $("f-kind").value,
   strength: $("f-level").value, seconds: Number($("f-time").value) }));
+
+// ---- A lab with the options of the user ----
+
+const FAULTS = [["", "Healthy"], ["disk-delay", "Slow disks", "5 ms", "20 ms",
+    "80 ms"], ["disk-stall", "Disks stand still", "0.1 s", "0.5 s", "2 s"],
+  ["packet-loss", "Loses packets", "0.5%", "2%", "8%"],
+  ["net-delay", "Slow network", "2 ms", "10 ms", "50 ms"],
+  ["cpu", "Little processor time", "80% left", "50% left", "25% left"],
+  ["memory", "Too little memory", "5% less", "15% less", "30% less"]];
+const LEVELS = ["mild", "medium", "severe"], hostRows = [];
+for (let i = 1; i <= 8; i++) {
+  const r = { tr: make("tr"), vms: make("input"), fault: make("select"),
+    level: make("select") };
+  r.vms.type = "number";
+  [r.vms.min, r.vms.max, r.vms.value] = [0, 16, 2];
+  choices(r.fault, FAULTS.map(([value, text]) => [value, text]));
+  r.vms.ariaLabel = `VMs on lab${i}`;
+  r.fault.ariaLabel = `Sickness of lab${i}`;
+  r.level.ariaLabel = `How sick lab${i} is`;
+  r.tr.append(make("td", "", "lab" + i), ...[r.vms, r.fault, r.level].map(e => {
+    const td = make("td");
+    td.append(e);
+    return td;
+  }));
+  $("l-rows").append(r.tr);
+  hostRows.push(r);
+}
+hostRows[0].fault.value = "disk-delay";
+const wholeOrText = e => e.value === "" ? (e.validity.badInput ? "?" : "")
+  : e.value;
+function labRows() {
+  const n = Number($("l-count").value);
+  return hostRows.slice(0, Number.isInteger(n) && n > 0 ? Math.min(n, 8) : 1);
+}
+// Every option as a text, as "vmm lab setup" wants it. What is wrong with it is
+// only decided there.
+function labPlan() {
+  const rows = labRows(), memory = wholeOrText($("l-memory"));
+  const plan = {};
+  for (const e of $("setup").querySelectorAll("[data-option]"))
+    plan[e.dataset.option] = wholeOrText(e);
+  if (memory && isFinite(memory) && Number(memory) > 0 && Number(memory) < 9000)
+    plan.mem = Math.round(Number(memory) * 1024) + "M";
+  plan.vms = rows.map(r => wholeOrText(r.vms)).join(",");
+  plan.sick = rows.flatMap((r, i) => r.fault.value
+    ? [`lab${i + 1}:${r.fault.value}:${r.level.value}`] : []).join(",");
+  return plan;
+}
+let asked = 0;
+async function checkPlan() {
+  const rows = labRows(), places = rows.map((r, i) => ["lab" + (i + 1),
+    "On lab" + (i + 1)]);
+  choices($("l-controller"), [["outside", "Outside all hosts"], ...places], true);
+  hostRows.forEach((r, i) => {
+    const kind = FAULTS.find(f => f[0] === r.fault.value);
+    r.tr.hidden = i >= rows.length;
+    r.level.disabled = !r.fault.value;
+    choices(r.level, kind[0] ? LEVELS.map((l, n) => [l,
+      `${l[0].toUpperCase() + l.slice(1)}, ${kind[n + 2]}`]) : [["", "–"]], true);
+    if (kind[0] && !r.chosen) r.level.value = "severe";
+    r.chosen = Boolean(kind[0]);
+  });
+  $("l-times").hidden = $("l-until").hidden = !rows.some(r => r.fault.value);
+  const number = ++asked;
+  let a;
+  try { a = await ask("/api/lab", labPlan()); }
+  catch (e) { a = { error: clean(e.message), field: "", notes: [] }; }
+  if (number !== asked) return;              // a newer question is on its way
+  for (const e of $("setup").querySelectorAll("input, select"))
+    e.ariaInvalid = null;
+  const bad = $("setup").querySelector(`[data-option="${a.field || "none"}"]`);
+  if (a.error && bad) bad.ariaInvalid = "true";
+  if (a.error && a.field === "vms")
+    rows.forEach(r => { r.vms.ariaInvalid = "true"; });
+  say($("setup").querySelector(".error"), a.error
+    ? a.error[0].toUpperCase() + a.error.slice(1) + "." : "");
+  $("l-plan").replaceChildren();
+  if (!a.error) {
+    const list = make("ul");
+    list.append(...a.notes.map(n => make("li", "", n)));
+    $("l-plan").append(make("div", "", a.summary + "."),
+      ...(a.notes.length ? [list] : []));
+  }
+  $("setup").querySelector(".go").disabled = Boolean(a.error);
+}
+$("setup").oninput = checkPlan;
+setUp("setup", () => ({ op: "lab-up", ...labPlan() }));
+$("lab-up").onclick = () => {
+  $("l-cpus").max = last.cpus;
+  if (last.cpus < 2) $("l-cpus").value = 1;
+  openDialog("setup");
+  checkPlan();
+  $("l-count").select();
+};
+$("lab-down").onclick = async () => {
+  if (await sure("Stop the lab?", "Its hosts go away, and all VMs in it are " +
+      "stopped. The VMs that the setup has made are deleted. VMs that you have " +
+      "made yourself are kept for the next lab.", "Stop the lab"))
+    order({ op: "lab-down" });
+};
 
 let snapshot = "";
 setUp("restore", () => ({ op: "restore", snapshot, name: $("r-name").value.trim(),

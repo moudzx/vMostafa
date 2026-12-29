@@ -31,6 +31,8 @@ extern const struct lab_fault_type lab_faults[LAB_FAULTS];
 struct lab_options {
     unsigned  hosts, cpus;                   /* processors for each host */
     unsigned  memory_mb;                     /* for each host */
+    unsigned  controller;                    /* the host where it runs, or 0:
+                                              * outside, where no fault is */
     uid_t     uid;                           /* who may use it */
     gid_t     gid;
     char      user[64], home[PATH_MAX];      /* of that person */
@@ -41,5 +43,49 @@ struct lab_options {
 int  lab_service(const struct lab_options *options);
 /* Remove everything that an old lab may have left. */
 bool lab_clean(void);
+bool lab_has_cores(unsigned count, unsigned cpus);
+
+/* What this computer has */
+struct lab_computer {
+    unsigned cpus, memory_mb, free_mb, swap_mb;
+};
+void lab_look(struct lab_computer *c);
+
+/*
+ * A complete lab, with VMs that have something to do and hosts that will be
+ * sick: for "vmm lab setup" and for the window. See setup.c.
+ */
+enum lab_work { WORK_MIXED, WORK_DISK, WORK_CPU, WORK_MEMORY, WORK_NOTHING,
+                LAB_WORKS };
+struct lab_setup {
+    unsigned hosts, cpus, memory_mb, controller;
+    unsigned vms[LAB_MOST], vm_counts;       /* one number is for all hosts */
+    enum lab_work work;
+    double   sick[LAB_MOST][LAB_FAULTS];     /* the strength, 0: healthy */
+    unsigned after, seconds;                 /* 0: until somebody heals it */
+    unsigned mode;                           /* off, advise, auto */
+};
+/* What somebody should know before the start */
+struct lab_advice {
+    char     field[16];                      /* which option is wrong */
+    char     error[300];                     /* "" : it is possible */
+    char     summary[300];
+    char     note[10][300];
+    unsigned notes;
+};
+/* The names of all options, for a terminal and for the page */
+extern const char *const lab_setup_options[];
+void lab_setup_start(struct lab_setup *s);   /* the defaults */
+/* Returns false, and why in "a", if this value can never be right. */
+bool lab_setup_set(struct lab_setup *s, const char *option, const char *value,
+                   struct lab_advice *a);
+/* Do they fit together, and into this computer? */
+bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a);
+int  lab_setup(int argc, char **argv);
+int  lab_remove_demo(void);                  /* its VMs, and their work */
+int  lab_forget(const char *host, const char *name);
+int  lab_owner(struct lab_options *lab);     /* whose lab it is, and where */
+/* If this is root: from now on, be the owner. */
+int  lab_be_owner(void);
 
 #endif

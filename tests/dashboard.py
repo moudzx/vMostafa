@@ -231,7 +231,7 @@ def test_browser():
         page.goto(f"http://127.0.0.1:{web}/#{token}")
         ok = wait_for(lambda: page.locator(".host").count() == 3)
         check(ok and title() == "All 3 hosts are healthy" and
-              token not in page.url and page.locator("tbody tr").count() == 5,
+              token not in page.url and page.locator("#hosts tbody tr").count() == 5,
               "a browser shows all hosts and VMs", (title(), page.url))
         time.sleep(100 if shots else 2)      # so that the lines are long
         picture("healthy")

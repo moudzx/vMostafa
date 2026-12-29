@@ -31,7 +31,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MOST_WORDS    24
+#define MOST_WORDS    28
 #define MOST_ANSWER   (4u << 20)
 #define MOST_TEXT     3000               /* of a job, for the page */
 #define MOST_IMAGE    1024
@@ -116,19 +116,30 @@ static _Noreturn void become(const char *const *words)
     _exit(EXIT_FAILED);
 }
 
-/* The same, and wait for it. Only inside a job. "quiet": only errors matter. */
-static int run_words(const char *const *words, bool quiet)
+static int run_words(const char *const *words, bool output, bool errors)
 {
     fflush(NULL);
     int status, child = fork();
-    if (child == 0 && quiet)
-        dup2(open("/dev/null", O_WRONLY), 1);
-    if (child == 0)
+    if (child == 0) {
+        int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (!output)
+            dup2(null, 1);
+        if (!errors)
+            dup2(null, 2);
         become(words);
+    }
     while (child > 0 && waitpid(child, &status, 0) < 0)
         if (errno != EINTR)
             return EXIT_FAILED;
     return child > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILED;
+}
+int jobs_run(const char *const *words, bool quiet)
+{
+    return run_words(words, !quiet, true);
+}
+int jobs_run_silent(const char *const *words)
+{
+    return run_words(words, false, false);
 }
 
 /* It becomes readable when the process ends. */
@@ -276,7 +287,7 @@ static int create_vm(const struct order *o)
                                NULL };
         result = lab_disk_path(o->name, path, file);
         if (result == EXIT_OK)
-            result = run_words(make, true);
+            result = jobs_run(make, true);
     } else if (o->new_disk[0]) {
         char folder[PATH_MAX];
         if (!make_folder(DISKS, folder))
@@ -310,10 +321,10 @@ static int create_vm(const struct order *o)
         words[n++] = o->boot && !o->new_disk[0] ? "--image" : "--disk";
         words[n++] = path;
     }
-    result = run_words(words, false);
+    result = jobs_run(words, false);
     if (result && o->new_disk[0]) {
         const char *gone[] = { "lab", "disk", o->name, "--remove", NULL };
-        if (!lab || run_words(gone, true) == EXIT_OK)
+        if (!lab || jobs_run(gone, true) == EXIT_OK)
             unlink(file);
     }
     return result;
@@ -327,8 +338,8 @@ static int delete_lab_vm(const struct order *o)
     const char *disk[] = { "lab", "disk", o->name, "--remove", NULL };
     char path[PATH_MAX], file[PATH_MAX];
     int result = lab_disk_path(o->name, path, file);
-    if (result || (result = run_words(vm, false)) ||
-        (result = run_words(disk, true)))
+    if (result || (result = jobs_run(vm, false)) ||
+        (result = jobs_run(disk, true)))
         return result;
     if (unlink(file) < 0 && errno != ENOENT)
         return fail(EXIT_FAILED, "cannot delete %s: %s", file,
@@ -531,6 +542,56 @@ static const char *choose_words(const struct order *o, const char **words,
     return NULL;
 }
 
+/*
+ * The plan for a lab. Every option is a text, and none may be missing. The
+ * words are the options as they came, because "vmm lab setup" reads them in
+ * the same way. Returns why it is not possible, or NULL.
+ */
+#define MOST_VALUE 1024
+#define MOST_OPTIONS 12
+static const char *read_setup(const char *body, struct lab_advice *a,
+                              const char **words)
+{
+    static char values[MOST_OPTIONS][MOST_VALUE], names[MOST_OPTIONS][24];
+    static struct lab_setup s;
+    unsigned n = 0;
+    memset(a, 0, sizeof *a);
+    lab_setup_start(&s);
+    words[n++] = "lab";
+    words[n++] = "setup";
+    for (unsigned i = 0; i < MOST_OPTIONS && lab_setup_options[i]; i++) {
+        const char *option = lab_setup_options[i];
+        if (!json_get_text(body, option, values[i], MOST_VALUE))
+            return "this order is not possible";
+        if (!lab_setup_set(&s, option, values[i], a))
+            return a->error;
+        snprintf(names[i], sizeof names[i], "--%s", option);
+        words[n++] = names[i];
+        words[n++] = values[i];
+    }
+    words[n] = NULL;
+    return lab_setup_check(&s, a) ? NULL : a->error;
+}
+
+void jobs_print_setup(FILE *f, const char *body)
+{
+    static struct lab_advice a;
+    const char *words[MOST_WORDS];
+    const char *error = json_is_valid(body) ? read_setup(body, &a, words)
+                                            : "this order is not possible";
+    bool first = true;
+    fputc('{', f);
+    json_text(f, &first, "error", error ? error : "");
+    json_text(f, &first, "field", a.field);
+    json_text(f, &first, "summary", error ? "" : a.summary);
+    fputs(", \"notes\": [", f);
+    for (unsigned i = 0; !error && i < a.notes; i++) {
+        fputs(i ? ", " : "", f);
+        json_quote(f, a.note[i]);
+    }
+    fputs("]}\n", f);
+}
+
 static const char *check_create(const struct order *o)
 {
     const char *error = check_vm(o);
@@ -579,8 +640,23 @@ unsigned jobs_order(const char *body, const char **why)
     if (forget && !store_name_is_valid(o.snapshot))
         error = "this is not the name of a snapshot";
     bool alone = !create && !forget;         /* it needs one command only */
-    if (alone)
+    static struct lab_advice advice;
+    bool up = strcmp(o.op, "lab-up") == 0, down = strcmp(o.op, "lab-down") == 0;
+    if (up || down)
+        strcpy(o.name, "the lab");
+    if (up && lab_is_running()) {
+        error = "a lab is running already. Stop it first";
+    } else if (down && !lab_is_running()) {
+        error = "there is no lab";
+    } else if (up) {
+        error = read_setup(body, &advice, words);
+    } else if (down) {
+        words[0] = "lab";
+        words[1] = "down";
+        words[2] = "--demo";
+    } else if (alone) {
         error = choose_words(&o, words, file, number);
+    }
     if (error) {
         *why = error;
         return 0;

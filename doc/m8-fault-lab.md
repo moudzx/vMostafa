@@ -155,7 +155,7 @@ Measured on the laptop:
 | Network delay | 2, 10, 50 ms | 2.0, 10.0, 50.0 ms |
 | Lost answers (two packets each) | 1.0, 4.0, 15.4% | 1.0, 4.0, 15.1% |
 | Processors left | 80, 50, 25% | 80.5, 50.4, 25.2% |
-| Memory left | 70% | 63% |
+| Memory left | 70% at most | 53% to 69% |
 
 The times in the list of faults were less than a millisecond away from what the
 measuring program saw. Milestones 6 and 7 passed again too, with 240 failures
@@ -181,7 +181,8 @@ normal user there.
 ## Limits
 
 - The faults are simulated. A real dying disk may behave less regularly.
-- The memory fault needs swap space.
+- The memory fault needs swap space. Its limit is exact, but Linux often moves more
+  to the disk than it has to.
 - Linux rounds waits of more than about 50 ms up by as much as 8 ms. So a disk
   delay of 80 ms takes up to 88 ms.
 - A busy laptop disturbs the measurements. Do not work on it during

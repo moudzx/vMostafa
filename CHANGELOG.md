@@ -12,6 +12,13 @@ the [final report](doc/final-report.md).
   makes hosts sick and heals them. It is optional and needs
   `libwebkit2gtk-4.1-dev`. `make menu` puts an icon into the menu. See
   [milestone 11b](doc/m11b-gui.md).
+- **Set up a lab** in the window: hosts, processors, memory, VMs that have work to
+  do, where the controller runs, and which host gets sick, of what and when.
+  Values that this computer cannot do are refused with a reason. **Stop the lab**
+  removes it. The desktop asks for the password. At the terminal: `vmm lab setup`
+  and `vmm lab down --demo`.
+- `vmm lab up --controller HOST` runs the controller on a host of the lab, and
+  `vmm fault inject ... --after SECONDS` makes a host sick later.
 - `vmm dashboard` shows the same page. It also works without a cluster now, with
   the VMs of this computer. `--port 0` takes any free port.
 - `vmm migrate --progress` shows how far a move is, also without a terminal.

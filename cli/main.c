@@ -48,9 +48,10 @@ static const struct {
       "Let this host send and receive VMs. See below" },
     { "controller", command_controller, "start|stop|status|run [--listen IP:PORT]",
       "The service that remembers where each VM is" },
-    { "lab", command_lab, "up|down|status|disk|exec ...",
+    { "lab", command_lab, "setup|up|down|status|disk|exec ...",
       "Simulated hosts on this computer. See below" },
-    { "fault", command_fault, "inject HOST FAULT STRENGTH [--for SECONDS] | "
+    { "fault", command_fault, "inject HOST FAULT STRENGTH [--for SECONDS] "
+      "[--after SECONDS] | "
       "clear [HOST] | list", "Make a host of the lab sick, or healthy again" },
     { "network", command_network, "up|down|status",
       "Prepare the network for VMs. up and down need sudo" },
@@ -95,9 +96,16 @@ static void print_help(FILE *f)
         "\n"
         "The lab:\n"
         "  sudo vmm lab up [--hosts 3] [--cpus 2] [--mem 2G]\n"
+        "              [--controller HOST]  (default: outside all hosts)\n"
+        "  vmm lab setup [OPTIONS]        the same, with VMs that are busy and\n"
+        "              hosts that get sick. Options of up, and:\n"
+        "              --vms N[,N...] --work mixed|disk|cpu|memory|nothing\n"
+        "              --sick HOST:FAULT:STRENGTH[,...] --after S --for S\n"
+        "              --mode off|advise|auto --check\n"
         "  vmm lab disk NAME --size SIZE | --image FILE | --remove\n"
         "  vmm lab exec HOST COMMAND...   HOST can also be: switch\n"
-        "  vmm lab down [--force]\n"
+        "  vmm lab down [--force | --demo]  --demo: also delete the VMs of\n"
+        "              the last setup\n"
         "  vmm --host lab1 COMMAND...     any command above, on that host\n"
         "\n"
         "Exit codes: 0 success, 1 failed, 2 wrong usage, 3 not found,\n"

@@ -17,6 +17,11 @@
 
 long long jobs_now_ms(void);
 
+/* This program again, with other words, until it ends. "quiet": only errors
+ * are printed. */
+int      jobs_run(const char *const *words, bool quiet);
+int      jobs_run_silent(const char *const *words);
+
 /*
  * Orders. "body" is JSON from the page, so it is hostile. Returns the number
  * of the job, or 0 and why it is not possible.
@@ -51,6 +56,8 @@ void     jobs_end(void);
 
 /* Is there a simulated host with this name? */
 bool     jobs_host_exists(const char *name);
+/* What is wrong with this plan for a lab, or what it would do, as JSON */
+void     jobs_print_setup(FILE *f, const char *body);
 /* Files that the page can choose from */
 void     jobs_print_files(FILE *f);
 
