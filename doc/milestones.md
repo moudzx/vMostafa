@@ -1971,6 +1971,8 @@ split by whole runs, because two seconds of the same run are almost the same and
 would give the answer away. All methods got the same recorded measurements,
 through the real code.
 
+The same results as pictures: [charts](../ml/vis/README.md).
+
 **Is this VM slow (1.5 times or more), in this second?**
 
 | Method | Right when it says "slow" | Slow ones found | F1 | Typical error of the number |
