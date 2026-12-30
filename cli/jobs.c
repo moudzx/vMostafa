@@ -59,6 +59,9 @@ static struct job {
     char      op[16], name[CLUSTER_NAME + 1], place[16];
 } jobs[MOST_JOBS];
 
+#define NETWORK_UP    "network-up"
+#define NETWORK_DOWN  "network-down"
+
 static struct console {
     unsigned  id;
     int       pid, fd;
@@ -625,6 +628,19 @@ static struct job *free_job(void)
     return oldest;
 }
 
+/* Why the network cannot be turned on or off now, or NULL */
+static const char *check_network(bool up)
+{
+    for (unsigned i = 0; i < MOST_JOBS; i++)
+        if (jobs[i].id && jobs[i].running &&
+            (strcmp(jobs[i].op, NETWORK_UP) == 0 ||
+             strcmp(jobs[i].op, NETWORK_DOWN) == 0))
+            return "this is going on already";
+    if (up == network_is_up(1))
+        return up ? "the network is on already" : "the network is off already";
+    return NULL;
+}
+
 unsigned jobs_order(const char *body, const char **why)
 {
     static struct order o;
@@ -639,11 +655,18 @@ unsigned jobs_order(const char *body, const char **why)
     const char *error = create ? check_create(&o) : NULL;
     if (forget && !store_name_is_valid(o.snapshot))
         error = "this is not the name of a snapshot";
-    bool alone = !create && !forget;         /* it needs one command only */
+    bool net_up = strcmp(o.op, NETWORK_UP) == 0;
+    bool net = net_up || strcmp(o.op, NETWORK_DOWN) == 0;
+    bool alone = !create && !forget && !net; /* it needs one command only */
     static struct lab_advice advice;
     bool up = strcmp(o.op, "lab-up") == 0, down = strcmp(o.op, "lab-down") == 0;
     if (up || down)
         strcpy(o.name, "the lab");
+    if (net) {
+        strcpy(o.name, "the network");
+        o.place[0] = '\0';
+        error = check_network(net_up);
+    }
     if (up && lab_is_running()) {
         error = "a lab is running already. Stop it first";
     } else if (down && !lab_is_running()) {
@@ -675,7 +698,7 @@ unsigned jobs_order(const char *body, const char **why)
         if (alone && !both)
             become(words);
         int code = create ? create_vm(&o) : both ? delete_lab_vm(&o)
-                                                 : forget_snapshot(&o);
+                 : net ? network_from_window(net_up) : forget_snapshot(&o);
         fflush(NULL);
         _exit(code);
     }

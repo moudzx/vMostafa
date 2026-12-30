@@ -1,5 +1,10 @@
 # Changes
 
+## After v1.1
+
+- The window has a checkbox that turns the network for VMs on or off. The desktop asks for
+  the password.
+
 ## v1.1: a new style (30 December 2026)
 
 **New**

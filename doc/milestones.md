@@ -2264,6 +2264,7 @@ Without a lab, it shows the VMs of this computer. With one, it also shows the ho
 | Console | The text console, with colours and programs such as `vi`. Ctrl-A, then D leaves it, as at the terminal. |
 | Snapshots | Continue one as a new VM, or delete it |
 | Set up a lab, Stop the lab | A complete lab without the terminal, see below |
+| This computer | Turn the network for VMs on or off (after v1.1). VMs that run without it get it at their next start. |
 | A host of the lab | Make it sick, and heal it |
 | Above the hosts | What is going on. A move shows how far it is, and can be stopped. |
 
@@ -2361,7 +2362,7 @@ HTML from text. New:
 | It wants to run something else | No shell is involved. Texts from the page are single words of a command. |
 | It wants to read or change files | Snapshots have names, not paths, and a folder of their own. A disk needs a full path to a normal file that ends in `.img`. |
 | A VM writes something evil to its console | It becomes text in boxes. Its colours come from a fixed list. |
-| It wants to become root | Only `vmostafa lab up` needs root rights, and the page cannot choose anything but the numbers in it. Each time, the desktop asks for the password. |
+| It wants to become root | Only `vmostafa lab up` and `vmostafa network up` and `down` need root rights, and the page cannot choose anything but the numbers of the lab. Each time, the desktop asks for the password. |
 | Somebody clicks too fast | Stopping the lab, deleting and turning off by force ask first, and "Cancel" is selected |
 | The window is led to another page | It opens only its own address |
 
@@ -2384,7 +2385,7 @@ They need no root rights. If a lab is running and empty, they use it too.
 
 | Part | What it checks |
 |---|---|
-| `tests/gui.py` | 51 hostile orders. The life of a real VM, from creating it to deleting its disk. A cluster of two hosts on this computer. |
+| `tests/gui.py` | 53 hostile orders. The life of a real VM, from creating it to deleting its disk. A cluster of two hosts on this computer. The checkbox for the network, in a network of its own and with a program in the place of the password window. |
 | `tests/gui.py --lab` | The same with hosts of the lab, and moves, progress, making a host sick and healing it |
 | Both, with Playwright and Chrome | A real browser does it with the keyboard, and all dialogs have to fit on a phone |
 | `bash tests/labsetup.sh` | The form: 72 impossible plans, 10 warnings, and a real browser. Then real labs, with a program in the place of the password window. It asks for your password once. |
@@ -2416,7 +2417,8 @@ On the laptop (13th Gen Intel Core i7-13620H), 28 December 2026:
 - **Not tested:** the window on Wayland, a cluster of several real computers, and
   VMs with a network outside of the lab, because that needs `sudo`. The tests with
   the keyboard ran in Chrome, not in the window itself.
-- `sudo vmostafa network up` still needs the terminal.
+- When this computer is a host of a cluster, the window has no checkbox for the network.
+  Then `sudo vmostafa network up` needs the terminal.
 - In the form, a host gets one fault. "Make it sick" can add others later.
 - VMs of other real hosts can be seen, but not managed. That would need new
   orders from the controller.

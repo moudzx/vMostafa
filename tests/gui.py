@@ -5,6 +5,9 @@ Milestone 11b: managing VMs in the dashboard, with real VMs.
   tests/gui.py          the VMs of this computer, without cluster and lab. A lab
                         that is running is hidden from this test.
   tests/gui.py --lab    hosts of the lab that is running now. It must be empty.
+  tests/gui.py --net    the button for the network, in a network of its own, and
+                        with a program in the place of the password window. The
+                        first form does this too.
 
 If Playwright and Chrome are there, a real browser does the same with the
 keyboard only. SHOTS=FOLDER keeps pictures.
@@ -24,6 +27,13 @@ if not LAB and "--inside" not in sys.argv and os.path.exists("/run/vmm-lab"):
     os.execvp("unshare", ["unshare", "-rm", "sh", "-c",
                           'mount -t tmpfs none /run/vmm-lab && exec "$@"', "sh",
                           sys.executable, sys.argv[0], "--inside"])
+NET = "--net" in sys.argv
+if NET and "--ready" not in sys.argv:
+    # Nothing in here reaches the real network, or the real password window.
+    os.execvp("unshare", ["unshare", "-rnm", "sh", "-c",
+                          'mount -t tmpfs none /run && ip link set lo up && '
+                          'exec "$@"', "sh", sys.executable, sys.argv[0],
+                          "--net", "--ready"])
 VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 SHOTS = os.environ.get("SHOTS")
 work = os.path.abspath(tempfile.mkdtemp(prefix="gui.", dir="build"))
@@ -158,7 +168,8 @@ def test_hostile(b):
         ("all", "cpu", "mild"), ("switch", "cpu", "mild"),
         ("lab1", "--for", "mild"), ("lab1", "cpu", "99"))]
     wrong += [dict(op="lab", name="down"), dict(op="run", name="x"),
-              dict(op="host", name="stop"), dict(op="fault", name="x")]
+              dict(op="host", name="stop"), dict(op="fault", name="x"),
+              dict(op="network", name="up"), dict(op="network-force")]
     result = [b.ask("/api/do", w)[0] for w in wrong]
     odd = [w for w, r in zip(wrong, result) if r != 400]
     # "-" may be the name of nothing, but it is never an option.
@@ -503,8 +514,81 @@ def test_browser(b):
         browser.close()
 
 
+def test_network(b):
+    """What pkexec does here: "close", "refuse", or the command itself."""
+    if not os.path.exists("/usr/bin/pkexec"):
+        print("INFO  no pkexec, so the network button was not tested")
+        return
+    ask, how, asked = work + "/ask", work + "/how", work + "/asked"
+    with open(ask, "w") as f:
+        f.write(f"""#!/bin/sh
+echo "$*" >>{asked}
+sleep 2                     # as slow as a person, or nearly
+echo "Error executing command as another user" >{how}.said
+case $(cat {how}) in
+close) cat {how}.said >&2; exit 126 ;;
+refuse) cat {how}.said >&2; exit 127 ;;
+esac
+PKEXEC_UID=0 exec "$@"
+""")
+    os.chmod(ask, 0o755)
+    subprocess.run(["mount", "--bind", ask, "/usr/bin/pkexec"], check=True)
+
+    def answer(text):
+        with open(how, "w") as f:
+            f.write(text)
+
+    def times():
+        return len(open(asked).readlines()) if os.path.exists(asked) else 0
+
+    code, text = b.order(op="network-down")
+    check(b.state()["network"] == 0 and code == 400 and "off already" in text,
+          "a network that is off cannot be turned off", (code, text))
+    result = []
+    for word in ("close", "refuse"):
+        answer(word)
+        result.append(b.order(op="network-up"))
+    check([c for c, _ in result] == [409, 409] and
+          "window was closed" in result[0][1] and
+          "no permission" in result[1][1] and
+          not any("Error" in t or "\n" in t for _, t in result) and
+          b.state()["network"] == 0,
+          "without the password, nothing happens, and it says why", result)
+    answer("yes")
+    first = json.loads(b.ask("/api/do", dict(op="network-up"))[1])
+    code, text = b.order(op="network-up")
+    check(code == 400 and "going on" in text, "a second click is refused",
+          (code, text))
+    wait_for(lambda: b.state()["network"])
+    wait_for(lambda: not b.state()["jobs"][-1]["running"])
+    job = [j for j in b.state()["jobs"] if j["id"] == first["job"]][0]
+    check(b.state()["network"] == 1 and job["code"] == 0 and
+          job["text"].startswith("The network is up"),
+          "the network is turned on", job)
+    with open(asked) as f:
+        words = f.read().split("\n")[-2]
+    check(words == VMM + " network up", "only this command gets root rights",
+          words)
+    code, text = b.order(op="create", name="gui1", place="", memory="64M",
+                         cpu=100)
+    before = times()
+    down = b.order(op="network-down")
+    check(code == 200 and b.vm("gui1")["address"] and down[0] == 409 and
+          "using the network" in down[1] and times() == before and
+          b.state()["network"] == 1,
+          "while a VM uses it, it stays on, and nobody is asked for a password",
+          (code, text, down))
+    b.order(op="kill", name="gui1", place="")
+    code, text = b.order(op="network-down")
+    check(code == 200 and b.state()["network"] == 0 and
+          text == "The network is down", "then it is turned off", (code, text))
+
+
 board = Board()
 try:
+    if NET:
+        test_network(board)
+        raise SystemExit(failed)
     if LAB and (board.state()["kind"] != "lab" or
                 any(board.state()["places"].values())):
         raise SystemExit("INFO  there is no lab, or it is in use")
@@ -524,6 +608,9 @@ finally:
                 subprocess.run(at + words, env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
     shutil.rmtree(work)
+if not LAB and subprocess.run([sys.executable, sys.argv[0],
+                               "--net"]).returncode:
+    failed = 1
 if not failed:
     print("All tests of the GUI passed.")
 sys.exit(failed)

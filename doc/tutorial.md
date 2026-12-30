@@ -174,7 +174,7 @@ yet: [Several computers](several-computers.md).
 |---|---|
 | `/dev/kvm`: permission denied | `sudo usermod -aG kvm $USER`, then log out and in again |
 | There is no `vmostafa-gui` | Install `libwebkit2gtk-4.1-dev`, and run `make` again. Or use `vmostafa dashboard` and a browser. |
-| A VM has no network | `sudo vmostafa network up` |
+| A VM has no network | Tick **Network** in the window, or run `sudo vmostafa network up`. Then stop and start the VM. |
 | "A lab is already running" | `vmostafa lab down` |
 | A VM does not react | `vmostafa log NAME` shows what it printed. `vmostafa stop NAME --force` turns it off. |
 | A host is healthy again, but gets no VMs | `vmostafa clear HOST` takes its mark away |

@@ -176,6 +176,7 @@ int  command_dashboard(int argc, char **argv);
 /* network.c */
 int  command_network(int argc, char **argv);
 bool network_is_up(unsigned number);
+int  network_from_window(bool up);       /* asks for the password */
 /* Commands for "ip" that make the bridge with all TAPs of a host. */
 size_t network_batch(char *text, size_t size, const char *address,
                      unsigned long owner);

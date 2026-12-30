@@ -242,9 +242,12 @@ static int network_up(void)
         return fail(EXIT_REFUSED, "there is another interface named "
                                   NET_BRIDGE);
 
-    /* The VMs belong to the user who called sudo. */
+    /* The VMs belong to the user who called sudo, or who typed the password
+     * into the window (pkexec). */
     const char *user = getenv("SUDO_UID");
-    unsigned long owner = user ? strtoul(user, NULL, 10) : getuid();
+    if (!user || !*user)
+        user = getenv("PKEXEC_UID");
+    unsigned long owner = user && *user ? strtoul(user, NULL, 10) : getuid();
 
     char batch[16384];
     size_t used = network_batch(batch, sizeof batch, NET_PREFIX "1", owner);
@@ -270,16 +273,23 @@ static int network_up(void)
     return EXIT_OK;
 }
 
-static int network_down(bool force)
+/* Linux notices up to a second late that a VM has ended. */
+static bool is_in_use(void)
 {
-    /* Linux notices up to a second late that a VM has ended. */
-    for (unsigned i = 1; i <= MOST_TAPS && !force; i++) {
+    for (unsigned i = 1; i <= MOST_TAPS; i++) {
         for (unsigned wait = 0; wait < 100 && tap_is_used(i); wait++)
             nanosleep(&(struct timespec){ .tv_nsec = 20000000 }, NULL);
         if (tap_is_used(i))
-            return fail(EXIT_REFUSED, "a VM is using the network. Stop it "
-                                      "first, or add --force");
+            return true;
     }
+    return false;
+}
+
+static int network_down(bool force)
+{
+    if (!force && is_in_use())
+        return fail(EXIT_REFUSED, "a VM is using the network. Stop it "
+                                  "first, or add --force");
     if (!interface_exists(NET_BRIDGE) && !interface_exists(NET_TAP "1")) {
         puts("The network is already down");
         return EXIT_OK;
@@ -289,6 +299,51 @@ static int network_down(bool force)
         return fail(EXIT_FAILED, "cannot remove " NET_BRIDGE);
     puts("The network is down");
     return EXIT_OK;
+}
+
+/*
+ * The same from the window. The desktop asks for the password, so we never
+ * see it. The output is a file, and what pkexec says there is replaced.
+ */
+int network_from_window(bool up)
+{
+    char program[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", program, sizeof program - 1);
+    if (length <= 0)
+        return fail(EXIT_FAILED, "cannot find this program");
+    program[length] = '\0';
+    if (access(program, X_OK) < 0)
+        return fail(EXIT_FAILED, "this program was replaced. Close the window "
+                                 "and open it again");
+    /* Nobody should type a password for something that is refused anyway. */
+    if (!up && is_in_use())
+        return fail(EXIT_REFUSED, "a VM is using the network. Stop it first");
+    /* What comes next is written over this line. */
+    printf("This needs your password, in the window that opens now\r");
+    fflush(NULL);
+    int status = 0;
+    pid_t child = fork();
+    if (child == 0) {
+        /* Nobody else decides which "pkexec" is meant. */
+        setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+        execlp("pkexec", "pkexec", program, "network", up ? "up" : "down",
+               (char *)NULL);
+        _exit(127);
+    }
+    while (child > 0 && waitpid(child, &status, 0) < 0 && errno == EINTR)
+        ;
+    int code = child > 0 && WIFEXITED(status) ? WEXITSTATUS(status)
+                                              : EXIT_FAILED;
+    if (code != 126 && code != 127)
+        return code;
+    if (ftruncate(1, 0) == 0)
+        lseek(1, 0, SEEK_SET);
+    if (code == 126)
+        return fail(EXIT_REFUSED, "the password window was closed, so nothing "
+                                  "was changed");
+    return fail(EXIT_FAILED, "the desktop gave no permission. You can do the "
+                "same at a terminal: sudo vmostafa network %s",
+                up ? "up" : "down");
 }
 
 int command_network(int argc, char **argv)
