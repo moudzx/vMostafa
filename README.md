@@ -271,7 +271,7 @@ We compared vMostafa with QEMU &#91;[12](#ref-12)&#93; 8.2.2, with the same gue
 </p>
 <p align="center"><b>Figure 7:</b> Throughput relative to QEMU’s standard machine. Markers are medians of 30 rounds, lines the middle half.</p>
 
-A VM needs 6.0 MB of memory besides that of its guest (Figure [8](#fig-size)). This is not a better design. vMostafa is small because it does much less: it has one processor per VM, and no graphics, USB or firmware.
+A VM needs 6.0 MB of memory besides that of its guest (Figure [8](#fig-size)). This is not a better design. vMostafa is small because it does much less: it has one processor per VM, and no graphics, USB or firmware. A desktop can still be used over the network (Figure [11](#fig-desk)).
 
 <p align="center" id="fig-size">
   <img src="doc/images/paper/size.svg" width="66%" alt="Extra memory and time to start and stop Linux">
@@ -534,3 +534,12 @@ The project grew in versions that each worked on their own (Table [7](#tab-hist
 | Tests, and tools for the model | 9,700 |
 
 </div>
+
+## D A Desktop in a VM
+
+A VM has no graphics card, but it can still run a desktop and show it over the network (Figure [11](#fig-desk)). XFCE draws on a virtual screen inside the VM, and a web page shows that screen, so the laptop needs only a browser. The VM is a copy of the supplied Debian with 3 GB of memory and one processor, the most that vMostafa gives a VM. This is a demonstration. Its speed was not measured.
+
+<p align="center" id="fig-desk">
+  <img src="doc/images/desktop.png" width="86%" alt="An XFCE desktop in a VM with Debian">
+</p>
+<p align="center"><b>Figure 11:</b> XFCE in a VM with Debian 12, on the laptop, seen over the network.</p>
