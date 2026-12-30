@@ -2,97 +2,34 @@
   <img src="gui/vmm.svg" width="112" alt="The logo of vMostafa">
 </p>
 
-<h1 align="center">vMostafa</h1>
+<h1 align="center">vMostafa<br>Live Migration Away from Degraded Hosts<br>in a Small KVM Hypervisor</h1>
 
 <p align="center"><b>A hypervisor for Linux, written in C, that runs and protects virtual machines (VMs) from gray failures.</b></p>
 
+
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#try-it">Try it</a> ·
+  <a href="#first-vm">First VM</a> ·
+  <a href="#degraded-host">Degraded host</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="#paper">Paper</a> ·
+  <a href="#sec-eval">Results</a> ·
   <a href="#licence">Licence</a>
 </p>
 
-<p align="center">
-  <img src="doc/images/gui.png" alt="The window, with two running VMs and a snapshot">
+<p align="center" id="fig-win">
+  <img src="doc/images/gui.png" width="100%" alt="The window with two running VMs and one snapshot, on the laptop">
 </p>
+<p align="center"><b>Figure 1:</b> The window with two running VMs and one snapshot, on the laptop.</p>
 
 - **Runs virtual machines (VMs)** on top of KVM, without QEMU: a tiny Linux, or a
-  complete Debian or Ubuntu
-- **Manages them** in a window, a browser or the terminal: consoles, limits, snapshots
-- **Moves running VMs** to another host, with a pause of about 0.12 seconds
-- **Finds sick hosts** by comparing all of them, says why, and moves their VMs away
-- **Simulates a cluster** on one computer, and makes its hosts sick on purpose
+  complete Debian or Ubuntu ([Section 5](#sec-hyp))
+- **Manages them** in a window, a browser or the terminal: consoles, limits, snapshots ([Section 2](#sec-use))
+- **Moves running VMs** to another host, with a pause of about 0.12 seconds ([Section 6](#sec-mig))
+- **Finds sick hosts** by comparing all of them, says why, and moves their VMs away ([Section 7](#sec-det))
+- **Simulates a cluster** on one computer, and makes its hosts sick on purpose ([Section 8](#sec-lab))
 
 It is made for learning and experiments, not for real servers. It was only tested on one
 laptop, with simulated hosts. [How it works](doc/how-it-works.md)
-
-## Install
-
-You need Ubuntu 24.04, Linux Mint 22 or a similar Linux, and a processor with VT-x or
-AMD-V.
-
-```bash
-sudo apt install git build-essential e2fsprogs cpio flex bison bc libelf-dev \
-                 libssl-dev busybox-static iptables libwebkit2gtk-4.1-dev
-git clone https://github.com/moudzx/vMostafa
-cd vMostafa
-make && make guest        # some minutes, only once
-sudo make install
-```
-
-## Try it
-
-In the window:
-
-```bash
-vmostafa-gui
-```
-
-Or at the terminal:
-
-```bash
-vmostafa run --name demo --no-net     # create a VM and start it
-vmostafa console demo                 # leave it with Ctrl-A, then D
-vmostafa list
-```
-
-**Then watch a host get sick.** Press **Set up a lab**, and start it. After 30 seconds,
-the disks of `lab1` become slow. A few seconds later, it is recognised, and its VMs leave:
-
-![A lab with three hosts. lab1 is sick, and its VMs are moving](doc/images/dashboard.png)
-
-<sub>Recorded in a small emulated machine. A VM there can look slow on a healthy host, too.</sub>
-
-The [tutorial](doc/tutorial.md) goes through all of this, step by step.
-
-## Documentation
-
-| | |
-|---|---|
-| [Tutorial](doc/tutorial.md) | From the first VM to a sick host, and help if something does not work |
-| [Commands](doc/commands.md) | Every command and option |
-| [How it works](doc/how-it-works.md) | The idea and the parts, in short |
-| [Several computers](doc/several-computers.md) | A cluster of real hosts |
-| [Paper (PDF)](doc/paper.pdf) | The whole project in one text, with all measurements. Also [below](#paper) |
-| [Final report](doc/final-report.md) | What was reached, and what was not |
-| [Milestones](doc/milestones.md) | How each part was built and tested, in detail |
-| [Design document (PDF)](doc/design-document.pdf) | The plan, written before the code |
-| [Changes](CHANGELOG.md) | What is new in each version |
-
----
-
-<a id="paper"></a>
-
-<h1 align="center">vMostafa: Live Migration Away from Degraded Hosts<br>in a Small KVM Hypervisor</h1>
-
-<p align="center">
-  <b>Mhamad Mostafa</b><br>
-  Faculty of Sciences, Lebanese University<br>
-  IN401 Cloud Computing, Dr. ElKoussa<br>
-  30 December 2026
-</p>
 
 > **Abstract.** Cloud systems recover well from hosts that stop, but poorly from hosts that keep answering while they have become slow. This paper presents vMostafa, an open-source hypervisor for Linux, written in C on top of KVM, that finds such hosts and moves their virtual machines (VMs) to healthy ones while they run. It joins four parts: a small hypervisor with virtio devices; a pre-copy migration protocol in which one durable decision transfers ownership, so that a VM never runs twice; a detector that compares hosts with each other and acts only if VMs suffer; and a laboratory that simulates up to eight hosts on one laptop and degrades them on purpose. On that laptop, disk throughput was 93 to 107% and network throughput 103 to 117% of QEMU without kernel assistance, with 6.0 instead of 42.9 MB of extra memory per VM. A VM that moved over a simulated gigabit link gave no answer for 119 ms (median). In 96 injected failures, no VM ran twice. All 24 severe faults were recognised, half of them within 5.3 s, and in 22 fault-free minutes nothing moved. A random forest estimated the slowdown of VMs better than the rules (F1 0.83 against 0.61), but did not find degraded hosts better. The system was never tested between physical computers.
 >
@@ -106,13 +43,94 @@ Slow hosts cost more than their own work. A parallel job often finishes only wit
 
 A virtualised system has another option. A running VM can be moved to a different host without the programs in it noticing &#91;[5](#ref-5)&#93;. This paper asks: *can a small system, seen as a whole, find a degraded host from outside its VMs, and move them away safely and soon enough to matter?* We built the complete system to answer it, from the first instruction of a guest to the decision to move it. The contributions are:
 
-- a hypervisor of about 8,000 lines whose disk and network speed is close to that of QEMU (Section [4](#sec-hyp));
-- a migration protocol with a simple safety argument, tested with failures at 12 points (Section [5](#sec-mig));
-- a detector that separates a degraded host from a noisy VM, a VM that is too small, and a problem shared by all hosts (Section [6](#sec-det));
-- a fault laboratory on one laptop, with a graphical setup (Sections [7](#sec-lab) and [8](#sec-use));
+- a hypervisor of about 8,000 lines whose disk and network speed is close to that of QEMU (Section [5](#sec-hyp));
+- a migration protocol with a simple safety argument, tested with failures at 12 points (Section [6](#sec-mig));
+- a detector that separates a degraded host from a noisy VM, a VM that is too small, and a problem shared by all hosts (Section [7](#sec-det));
+- a fault laboratory on one laptop, with a graphical setup (Sections [2](#sec-use) and [8](#sec-lab));
 - an evaluation with the goals that were missed (Section [9](#sec-eval)).
 
-## 2 Background
+<a id="sec-use"></a>
+
+## 2 Using vMostafa
+
+vMostafa runs on an x86-64 Linux with KVM, so the processor needs VT-x or AMD-V. It was built for Ubuntu 24.04 and Linux Mint 22. It can be used in a window, in a browser, or at the terminal. The [tutorial](doc/tutorial.md) goes through all of this, step by step.
+
+<a id="install"></a>
+
+### 2.1 Install
+
+```bash
+sudo apt install git build-essential e2fsprogs cpio flex bison bc libelf-dev \
+                 libssl-dev busybox-static iptables libwebkit2gtk-4.1-dev
+git clone https://github.com/moudzx/vMostafa
+cd vMostafa
+make && make guest        # some minutes, only once
+sudo make install
+```
+
+<a id="first-vm"></a>
+
+### 2.2 A first VM
+
+`vmostafa-gui` opens the window (Figure [1](#fig-win)). It creates VMs, shows their consoles, and saves and restores snapshots. The same at the terminal:
+
+```bash
+vmostafa run --name demo --no-net            # create a VM and start it
+vmostafa console demo                        # leave it with Ctrl-A, then D
+vmostafa list
+vmostafa snapshot demo demo.snap --stop      # save it, and turn it off
+vmostafa restore demo.snap --name copy       # continue it as a second VM
+```
+
+<a id="degraded-host"></a>
+
+### 2.3 A degraded host
+
+Press **Set up a lab** in the window. The form (Figure [2](#fig-form)) asks for a complete laboratory: how many hosts, which VMs, where the controller runs, and which host is degraded, how, and when. Values that the computer cannot support are refused with a reason, and plans that are possible but pointless get a warning.
+
+<p align="center" id="fig-form">
+  <img src="doc/images/lab-setup.png" width="60%" alt="The form that sets up a laboratory">
+</p>
+<p align="center"><b>Figure 2:</b> The form that sets up a laboratory.</p>
+
+Keep the values, and start it. After 30 seconds, the disks of `lab1` become slow. A few seconds later, it is recognised, and its VMs leave (Figure [3](#fig-sick)). The window calls a degraded host *sick*.
+
+<p align="center" id="fig-sick">
+  <img src="doc/images/dashboard.png" width="100%" alt="lab1 has slow disks">
+</p>
+<p align="center"><b>Figure 3:</b> <code>lab1</code> has slow disks. It is recognised with a reason, and both of its VMs are moving. Taken in a small emulated machine, where a VM can look slow on a healthy host, too, because it waits for one of only two processors.</p>
+
+The same works at the terminal:
+
+```bash
+vmostafa lab setup --hosts 3 --vms 2 \
+   --sick lab1:disk-delay:severe --after 30
+vmostafa --host lab1 why lab1                # why is it sick?
+vmostafa --host lab1 hosts                   # where is each VM?
+vmostafa lab down --demo
+```
+
+### 2.4 More than one computer
+
+A controller and hosts can also be started on different computers. The commands exist and are [described in the documentation](doc/several-computers.md), but nobody has tried them there yet.
+
+<a id="documentation"></a>
+
+### 2.5 Documentation
+
+| | |
+|---|---|
+| [Tutorial](doc/tutorial.md) | From the first VM to a sick host, and help if something does not work |
+| [Commands](doc/commands.md) | Every command and option |
+| [How it works](doc/how-it-works.md) | The idea and the parts, in short |
+| [Several computers](doc/several-computers.md) | A cluster of real hosts |
+| [Paper (PDF)](doc/paper.pdf) | The whole project in one text, with all measurements |
+| [Final report](doc/final-report.md) | What was reached, and what was not |
+| [Milestones](doc/milestones.md) | How each part was built and tested, in detail |
+| [Design document (PDF)](doc/design-document.pdf) | The plan, written before the code |
+| [Changes](CHANGELOG.md) | What is new in each version |
+
+## 3 Background
 
 **Hardware virtualisation.** A guest operating system expects to control the processor. Popek and Goldberg described when a hypervisor can allow this safely and efficiently &#91;[6](#ref-6)&#93;. Modern x86 processors support it directly: Intel VT-x and AMD-V run guest code at full speed in a mode of its own, and return to the hypervisor when the guest does something that it must not do alone. This return is a *VM exit*. KVM is the part of the Linux kernel that uses these extensions &#91;[7](#ref-7)&#93;. It does not provide a complete computer: a normal program has to supply memory, disks and network cards.
 
@@ -120,14 +138,14 @@ A virtualised system has another option. A running VM can be moved to a differen
 
 **Pre-copy migration.** The memory of a VM is copied while it runs. Pages that change meanwhile are copied again, in rounds, until the rest is small enough for a short pause &#91;[5](#ref-5)&#93;.
 
-## 3 System Overview
+## 4 System Overview
 
-Figure [1](#fig-arch) shows the parts. Each *host* runs its VMs as normal Linux processes and measures them and itself ten times per second. Once per second, it sends a report to the *controller*. The controller is one program for the whole cluster. It keeps a journal of which host owns which VM, compares the reports, and answers with orders. Hosts move VMs directly between each other, so the controller never carries their memory. Disk images are not copied. They must be on storage that all hosts can reach.
+Figure [4](#fig-arch) shows the parts. Each *host* runs its VMs as normal Linux processes and measures them and itself ten times per second. Once per second, it sends a report to the *controller*. The controller is one program for the whole cluster. It keeps a journal of which host owns which VM, compares the reports, and answers with orders. Hosts move VMs directly between each other, so the controller never carries their memory. Disk images are not copied. They must be on storage that all hosts can reach.
 
 <p align="center" id="fig-arch">
   <img src="doc/images/paper/architecture.svg" width="100%" alt="Architecture">
 </p>
-<p align="center"><b>Figure 1:</b> Architecture. Hosts send VMs directly to each other, here from A to B. The controller decides, but carries no guest data.</p>
+<p align="center"><b>Figure 4:</b> Architecture. Hosts send VMs directly to each other, here from A to B. The controller decides, but carries no guest data.</p>
 
 **Design principles.** Three rules guided all parts. (1) *Never trust the guest*: whatever comes from a VM is copied once and checked before use. (2) *Never guess about ownership*: if it is not certain who may run a VM, nobody does. (3) *A needless move costs more than a late one*: evidence must agree before anything happens.
 
@@ -135,14 +153,14 @@ The project has about 21,800 lines of C for the hypervisor, commands, detector a
 
 <a id="sec-hyp"></a>
 
-## 4 The Hypervisor
+## 5 The Hypervisor
 
-**A VM is a process.** `vmostafa-run` opens `/dev/kvm`, creates a VM with one virtual processor, and registers a range of its own memory as guest memory (Figure [2](#fig-vm)). A guard region of 1 MB on both sides turns many mistakes in our own code into an immediate crash. The virtual processor is a thread that calls `KVM_RUN` in a loop. Linux schedules it like any other thread.
+**A VM is a process.** `vmostafa-run` opens `/dev/kvm`, creates a VM with one virtual processor, and registers a range of its own memory as guest memory (Figure [5](#fig-vm)). A guard region of 1 MB on both sides turns many mistakes in our own code into an immediate crash. The virtual processor is a thread that calls `KVM_RUN` in a loop. Linux schedules it like any other thread.
 
 <p align="center" id="fig-vm">
   <img src="doc/images/paper/vm.svg" width="60%" alt="One VM is one process">
 </p>
-<p align="center"><b>Figure 2:</b> One VM is one process. The data of a disk request goes directly between the image and guest memory.</p>
+<p align="center"><b>Figure 5:</b> One VM is one process. The data of a disk request goes directly between the image and guest memory.</p>
 
 **Devices.** The disk and the network card follow the virtio standard. When the guest notifies a device, KVM wakes the thread of that device without returning to our program first. The disk thread checks each address and passes the request to `io_uring`. A flush is answered only after `fdatasync` has finished. The network card moves packets of up to 64 KB between guest and a TAP device.
 
@@ -154,20 +172,20 @@ The project has about 21,800 lines of C for the hypervisor, commands, detector a
 
 <a id="sec-mig"></a>
 
-## 5 Live Migration
+## 6 Live Migration
 
-### 5.1 Copying
+### 6.1 Copying
 
 KVM records which pages the guest writes. It does not see what the hypervisor itself writes into guest memory, such as data from the disk, so these pages are recorded separately. Let $D_i$ be the data that changed during round $i$ and $B$ the measured speed. The VM is paused when the expected rest, $D_i/B$, is below the wanted pause (200 ms by default). If a VM changes memory faster than it can be sent, its processor time is reduced step by step. If that does not help within 30 rounds, the VM stays where it is, at its full speed.
 
-### 5.2 One owner
+### 6.2 One owner
 
-Two running copies of a VM would write to the same disk and destroy it. The danger lies in the moment when everything has been sent and the connection breaks: neither host can know what the other one did. So a third program decides (Figure [3](#fig-prot)). For each migration, the controller records either *moved* or *cancelled*, exactly once, and saves it to its disk before it answers.
+Two running copies of a VM would write to the same disk and destroy it. The danger lies in the moment when everything has been sent and the connection breaks: neither host can know what the other one did. So a third program decides (Figure [6](#fig-prot)). For each migration, the controller records either *moved* or *cancelled*, exactly once, and saves it to its disk before it answers.
 
 <p align="center" id="fig-prot">
   <img src="doc/images/paper/migration.svg" width="60%" alt="A migration">
 </p>
-<p align="center"><b>Figure 3:</b> A migration. The thick line shows where the VM runs. It never runs at two places.</p>
+<p align="center"><b>Figure 6:</b> A migration. The thick line shows where the VM runs. It never runs at two places.</p>
 
 **Why it never runs twice.** The new host runs the VM only after the answer *moved*. The old host continues a VM that was sent completely only after the answer *cancelled*. The controller gives one of these answers per migration and repeats it for ever, also after a crash, because it was saved first. So at most one host can continue. The price is availability: if the controller fails within the few milliseconds of the change, the VM stands still until it is back. The old host therefore asks whether it is there just before the pause.
 
@@ -175,13 +193,13 @@ The disk image is protected by a lock on its file. The old host releases it befo
 
 <a id="sec-det"></a>
 
-## 6 Finding Degraded Hosts
+## 7 Finding Degraded Hosts
 
-### 6.1 What is measured
+### 7.1 What is measured
 
 Nothing is installed in a VM, and nobody looks into its memory. For each VM, the host reports the time that it ran and the time that it waited for a processor, its disk requests and their duration, its packets, and the part of its memory that was swapped out. For itself, the host times a small read of its disk five times per second and a ping to other hosts ten times per second, and reads the pressure on processors and memory from Linux.
 
-### 6.2 From signal to verdict
+### 7.2 From signal to verdict
 
 Let $x_h$ be a signal of host $h$, such as the time for a small read, and $m$ the median of the other hosts. The signal is abnormal if
 
@@ -205,19 +223,19 @@ where $c$ is 3 ms for the disk and 1 ms for the network. Lost packets, memory 
 
 </div>
 
-### 6.3 Policy
+### 7.3 Policy
 
 A move is also a risk, so it is limited. At most two VMs leave a host at the same time, and at most three move in the cluster. The new host must be healthy and keep 20% of its memory and processors free. A moved VM stays for ten minutes. A degraded host is marked and receives no VMs until a person clears it. If two moves in a row did not help, the verdict was probably wrong, and the system stops and asks. By default it only gives advice. Moving VMs by itself has to be switched on.
 
 <a id="sec-model"></a>
 
-### 6.4 A model for the slowdown
+### 7.4 A model for the slowdown
 
 The rules know that requests take longer, not what this means for the users of a VM. We trained a random forest &#91;[10](#ref-10)&#93; with 100 trees on 35 signals to estimate the *slowdown*: the 95th percentile of response times, divided by its value under the same load on healthy hosts. The data comes from 165 runs with Redis, Nginx and PostgreSQL, with 6.4 million measured response times. The trees run in C, in less than 10 microseconds.
 
 <a id="sec-lab"></a>
 
-## 7 The Fault Laboratory
+## 8 The Fault Laboratory
 
 A detector needs hosts whose fault is known. The laboratory builds up to eight hosts on one computer from parts of Linux: network namespaces and virtual cables of 1 Gbit/s, control groups for processors and memory, and an own device-mapper layer on each shared disk. Table [2](#tab-faults) lists the faults. The host always keeps answering. The exact time of each fault is recorded, and the measuring code never sees it.
 
@@ -236,53 +254,6 @@ A detector needs hosts whose fault is known. The laboratory builds up to eight h
 
 </div>
 
-<a id="sec-use"></a>
-
-## 8 Using vMostafa
-
-vMostafa runs on an x86-64 Linux with KVM. It was built for Ubuntu 24.04 and Linux Mint 22. It can be used in a window, in a browser, or at the terminal.
-
-**Installation.** After the packages [listed in the README](#install) &#91;[11](#ref-11)&#93; are installed:
-
-```bash
-git clone https://github.com/moudzx/vMostafa
-cd vMostafa
-make && make guest
-sudo make install
-```
-
-**A first VM.** `vmostafa-gui` opens the window (Figure [4](#fig-win)). It creates VMs, shows their consoles, and saves and restores snapshots. The same at the terminal:
-
-```bash
-vmostafa run --name demo --no-net
-vmostafa console demo      # Ctrl-A, D leaves
-vmostafa snapshot demo demo.snap --stop
-vmostafa restore demo.snap --name copy
-```
-
-**A degraded host.** The window also has a form for a complete laboratory (Figure [5](#fig-form)): how many hosts, which VMs, where the controller runs, and which host is degraded, how, and when. Values that the computer cannot support are refused with a reason, and plans that are possible but pointless get a warning. The same works at the terminal:
-
-```bash
-vmostafa lab setup --hosts 3 --vms 2 \
-   --sick lab1:disk-delay:severe --after 30
-vmostafa --host lab1 why lab1
-vmostafa --host lab1 hosts
-vmostafa lab down --demo
-```
-
-<p align="center" id="fig-win">
-  <img src="doc/images/paper/window.png" width="66%" alt="The window with two running VMs and one snapshot, on the laptop">
-</p>
-<p align="center"><b>Figure 4:</b> The window with two running VMs and one snapshot, on the laptop.</p>
-
-<p align="center" id="fig-form">
-  <img src="doc/images/paper/form.png" width="34%" alt="Left: the form that sets up a laboratory">
-  <img src="doc/images/paper/lab.png" width="62%" alt="Left: the form that sets up a laboratory">
-</p>
-<p align="center"><b>Figure 5:</b> Left: the form that sets up a laboratory. Right: <code>lab1</code> has slow disks. It is recognised with a reason, and both of its VMs are moving. Taken in a small emulated machine, where a VM can look slow on a healthy host, too, because it waits for one of only two processors.</p>
-
-**More than one computer.** A controller and hosts can also be started on different computers. The commands exist and are described in the [documentation](doc/several-computers.md), but nobody has tried them there yet.
-
 <a id="sec-eval"></a>
 
 ## 9 Evaluation
@@ -293,19 +264,19 @@ All results come from one laptop with a 13th generation Intel Core i7-13620H and
 
 ### 9.2 Speed and size
 
-We compared vMostafa with QEMU &#91;[12](#ref-12)&#93; 8.2.2, with the same guest kernel, disk image, memory and processor cores. QEMU used direct I/O and `io_uring`. There were 30 rounds, each in random order. Figure [6](#fig-speed) shows the throughput. The target was 70% of QEMU for disks and 60% for the network. vMostafa reached 93 to 107% and 103 to 117%. For the disk, most differences are smaller than the spread between rounds, so the two are about equally fast. With `vhost`, where the kernel moves the packets, QEMU’s network is faster, up to 5,278 and 5,643 MB/s against our 4,705 and 4,686.
+We compared vMostafa with QEMU &#91;[12](#ref-12)&#93; 8.2.2, with the same guest kernel, disk image, memory and processor cores. QEMU used direct I/O and `io_uring`. There were 30 rounds, each in random order. Figure [7](#fig-speed) shows the throughput. The target was 70% of QEMU for disks and 60% for the network. vMostafa reached 93 to 107% and 103 to 117%. For the disk, most differences are smaller than the spread between rounds, so the two are about equally fast. With `vhost`, where the kernel moves the packets, QEMU’s network is faster, up to 5,278 and 5,643 MB/s against our 4,705 and 4,686.
 
 <p align="center" id="fig-speed">
   <img src="doc/images/paper/speed.svg" width="68%" alt="Throughput relative to QEMU’s standard machine">
 </p>
-<p align="center"><b>Figure 6:</b> Throughput relative to QEMU’s standard machine. Markers are medians of 30 rounds, lines the middle half.</p>
+<p align="center"><b>Figure 7:</b> Throughput relative to QEMU’s standard machine. Markers are medians of 30 rounds, lines the middle half.</p>
 
-A VM needs 6.0 MB of memory besides that of its guest (Figure [7](#fig-size)). This is not a better design. vMostafa is small because it does much less: it has one processor per VM, and no graphics, USB or firmware.
+A VM needs 6.0 MB of memory besides that of its guest (Figure [8](#fig-size)). This is not a better design. vMostafa is small because it does much less: it has one processor per VM, and no graphics, USB or firmware.
 
 <p align="center" id="fig-size">
   <img src="doc/images/paper/size.svg" width="66%" alt="Extra memory and time to start and stop Linux">
 </p>
-<p align="center"><b>Figure 7:</b> Extra memory and time to start and stop Linux.</p>
+<p align="center"><b>Figure 8:</b> Extra memory and time to start and stop Linux.</p>
 
 ### 9.3 Migration
 
@@ -317,21 +288,21 @@ A VM needs 6.0 MB of memory besides that of its guest (Figure [7](#fig-size)).
 
 ### 9.4 Detection
 
-Each of the six severe faults was injected four times into one of three hosts with six working VMs. All 24 were recognised, no other host was blamed, and the VMs left by themselves. Figure [8](#fig-det) shows the times: half within 5.3 s, the slowest after 9 s. Disk stalls and lost packets take longer, because they are rare events that must repeat before they count. In 1,350 s without a fault, nothing moved. A problem that all hosts shared caused no move either, and neither did a VM that was too small. The measurements cost 0.8% of one processor.
+Each of the six severe faults was injected four times into one of three hosts with six working VMs. All 24 were recognised, no other host was blamed, and the VMs left by themselves. Figure [9](#fig-det) shows the times: half within 5.3 s, the slowest after 9 s. Disk stalls and lost packets take longer, because they are rare events that must repeat before they count. In 1,350 s without a fault, nothing moved. A problem that all hosts shared caused no move either, and neither did a VM that was too small. The measurements cost 0.8% of one processor.
 
 <p align="center" id="fig-det">
   <img src="doc/images/paper/detection.svg" width="68%" alt="Time until a severe fault was recognised, four injections each, rounded to seconds">
 </p>
-<p align="center"><b>Figure 8:</b> Time until a severe fault was recognised, four injections each, rounded to seconds.</p>
+<p align="center"><b>Figure 9:</b> Time until a severe fault was recognised, four injections each, rounded to seconds.</p>
 
 ### 9.5 What faults do to applications
 
-Figure [9](#fig-apps) shows how much severe faults slowed real applications. The clients sent requests at fixed times, so requests queue up when a VM falls behind, and very large values mean that it no longer kept up. The same fault can stop one application and leave another untouched. Redis wrote to its disk in the background, so a slow disk did not matter. PostgreSQL waited for the disk after each change and became more than 200 times slower. Taking memory hurt nobody, because the applications did not need the part that was gone. Of 100 faults in the data, 39 slowed no application down. This supports the second condition of the detector: a slow host alone is no reason to move.
+Figure [10](#fig-apps) shows how much severe faults slowed real applications. The clients sent requests at fixed times, so requests queue up when a VM falls behind, and very large values mean that it no longer kept up. The same fault can stop one application and leave another untouched. Redis wrote to its disk in the background, so a slow disk did not matter. PostgreSQL waited for the disk after each change and became more than 200 times slower. Taking memory hurt nobody, because the applications did not need the part that was gone. Of 100 faults in the data, 39 slowed no application down. This supports the second condition of the detector: a slow host alone is no reason to move.
 
 <p align="center" id="fig-apps">
   <img src="doc/images/paper/applications.svg" width="68%" alt="Slowdown of the 95th percentile of response times during severe faults, on the degraded host">
 </p>
-<p align="center"><b>Figure 9:</b> Slowdown of the 95th percentile of response times during severe faults, on the degraded host. Median of 4 to 6 runs per cell. “None” means below 1.5 times.</p>
+<p align="center"><b>Figure 10:</b> Slowdown of the 95th percentile of response times during severe faults, on the degraded host. Median of 4 to 6 runs per cell. “None” means below 1.5 times.</p>
 
 ### 9.6 Rules against the model
 
@@ -424,9 +395,11 @@ vMostafa is therefore made for learning and experiments, not for real servers.
 
 A small system can find a degraded host from outside its VMs and move them away while they run. In our laboratory, a severe fault was recognised within seconds, a moving VM was silent for about 0.12 s, and no injected failure ever led to two running copies. The most useful idea was not the learned model, but a comparison between hosts together with the question whether any VM suffers. The most important next step is a test between physical computers, followed by runs of days instead of minutes.
 
-## Availability
+<a id="licence"></a>
 
-Code, tests and [documentation](doc/tutorial.md) are available under the [Apache 2.0 licence](LICENSE) &#91;[11](#ref-11)&#93;. This [paper](doc/paper.pdf) describes version 1.1.
+## Licence and Availability
+
+Code, tests and documentation are available under the [Apache 2.0 licence](LICENSE) &#91;[11](#ref-11)&#93;. The Linux kernel and the programs that run inside a VM have licences of their own. This paper describes version 1.1.
 
 ## Acknowledgements
 
@@ -493,7 +466,7 @@ This order shows the idea of the project without slides. Close other programs fi
 3. **The fault** (1 min). After 30 s, `lab1` gets slow disks. Point out that it still answers. After some seconds, the window says that it is sick, and why.
 4. **The rescue** (30 s). Both VMs move to other hosts and keep running. The one that suffers most goes first.
 5. **The counter-example** (1 min). Press *Heal* at `lab1` and take its mark away. Then slow down the disks of *all* hosts: `vmostafa fault inject all disk-delay severe`. Nothing should move, because moving would not help.
-6. **The numbers** (1 min). Show Figures [6](#fig-speed) and [8](#fig-det), and say what was not tested: real computers.
+6. **The numbers** (1 min). Show Figures [7](#fig-speed) and [9](#fig-det), and say what was not tested: real computers.
 
 ## B Commands
 
@@ -561,10 +534,3 @@ The project grew in versions that each worked on their own (Table [7](#tab-hist
 | Tests, and tools for the model | 9,700 |
 
 </div>
-
----
-
-## Licence
-
-[Apache 2.0](LICENSE). The Linux kernel and the programs that run inside a VM have
-licences of their own.
