@@ -1,6 +1,6 @@
 # Changes
 
-## After v1.1
+## v1.2: real apps in the lab (1 January 2027)
 
 - The window has a checkbox that turns the network for VMs on or off. The desktop asks for
   the password.
@@ -10,6 +10,11 @@
   The copy can be stopped, and the image itself never changes.
 - The window refuses to start Linux from a disk when there is none, and a path that is too
   long. Before, it created a VM without the disk.
+
+- The [paper](doc/paper.pdf) and the README describe this version. Both have a new drawing of
+  how a VM runs.
+- A [presentation](doc/presentation.pdf) of the project, and [charts](ml/vis/README.md) of the
+  machine learning results.
 
 ## v1.1: a new style (30 December 2026)
 

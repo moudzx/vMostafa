@@ -2261,12 +2261,12 @@ Without a lab, it shows the VMs of this computer. With one, it also shows the ho
 
 | Where | What |
 |---|---|
-| New VM | Name, memory, CPU limit, network, and a disk: none, a new one, or an image that exists. For a host of the lab, also a copy of an image file (after v1.1). |
+| New VM | Name, memory, CPU limit, network, and a disk: none, a new one, or an image that exists. For a host of the lab, also a copy of an image file (since v1.2). |
 | Name of a VM | All about it. Pause, continue, stop, turn off by force, delete, change the CPU limit, save a snapshot, move it |
 | Console | The text console, with colours and programs such as `vi`. Ctrl-A, then D leaves it, as at the terminal. |
 | Snapshots | Continue one as a new VM, or delete it |
 | Set up a lab, Stop the lab | A complete lab without the terminal, see below |
-| This computer | Turn the network for VMs on or off (after v1.1). VMs that run without it get it at their next start. |
+| This computer | Turn the network for VMs on or off (since v1.2). VMs that run without it get it at their next start. |
 | A host of the lab | Make it sick, and heal it |
 | Above the hosts | What is going on. A move shows how far it is, and can be stopped. |
 
@@ -2292,7 +2292,7 @@ It notices by itself when a lab starts or stops. The commands stay, and
 | Hosts | 1 to 8 |
 | Processors and memory of each host | As much as this computer has |
 | Where the controller runs | Outside all hosts, where no fault reaches it, or on one of them |
-| What the VMs do | Disk and network, processor, memory, a mixture, or nothing. Or real apps (after v1.1). |
+| What the VMs do | Disk and network, processor, memory, a mixture, or nothing. Or real apps (since v1.2). |
 | For each host | How many VMs it has, whether it gets sick, of what, and how much |
 | When it gets sick, and for how long | 0 to 3600 seconds, and 5 seconds to a day, or until you heal it |
 | When a host is sick | Do nothing, give advice, or move its VMs |
@@ -2335,7 +2335,7 @@ that host is really gone, nobody moves VMs until it is back. VMs themselves go o
 
 ### Real apps in the lab
 
-After v1.1, the VMs of the form can run Nginx, PostgreSQL, Redis, Nginx with PostgreSQL, or
+Since v1.2, the VMs of the form can run Nginx, PostgreSQL, Redis, Nginx with PostgreSQL, or
 a different one of these four each.
 
 - **No new image.** Each VM starts from its own copy of `guest/out/debian.img`, which has all
