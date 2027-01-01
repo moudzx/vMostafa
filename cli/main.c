@@ -100,6 +100,7 @@ static void print_help(FILE *f)
         "  vmostafa lab setup [OPTIONS]        the same, with VMs that are busy and\n"
         "              hosts that get sick. Options of up, and:\n"
         "              --vms N[,N...] --work mixed|disk|cpu|memory|nothing\n"
+        "              or real apps: --work web|database|cache|web-database|apps\n"
         "              --sick HOST:FAULT:STRENGTH[,...] --after S --for S\n"
         "              --mode off|advise|auto --check\n"
         "  vmostafa lab disk NAME --size SIZE | --image FILE | --remove\n"

@@ -56,7 +56,9 @@ void lab_look(struct lab_computer *c);
  * sick: for "vmostafa lab setup" and for the window. See setup.c.
  */
 enum lab_work { WORK_MIXED, WORK_DISK, WORK_CPU, WORK_MEMORY, WORK_NOTHING,
-                LAB_WORKS };
+                /* Real apps, in a Debian. WORK_APPS: each VM another one */
+                WORK_WEB, WORK_DATABASE, WORK_CACHE, WORK_WEB_DATABASE,
+                WORK_APPS, LAB_WORKS };
 struct lab_setup {
     unsigned hosts, cpus, memory_mb, controller;
     unsigned vms[LAB_MOST], vm_counts;       /* one number is for all hosts */
@@ -84,6 +86,17 @@ bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a);
 int  lab_setup(int argc, char **argv);
 int  lab_remove_demo(void);                  /* its VMs, and their work */
 int  lab_forget(const char *host, const char *name);
+bool lab_has_vm(const char *host, const char *name);
+/* Why so many bytes do not fit into the folder of the lab, or NULL. "what" is
+ * the start of that sentence, such as "the copy needs". */
+const char *lab_space_error(const char *what, unsigned long long bytes);
+
+/* copy.c: disk images for the lab */
+/* Open an image that no VM uses, to read it. Returns -1, and why. */
+int  lab_open_image(const char *path, const char **why);
+/* SIGTERM stops it. A copy that is not complete leaves nothing behind. */
+int  lab_copy_image(const char *from, const char *to);
+
 int  lab_owner(struct lab_options *lab);     /* whose lab it is, and where */
 /* If this is root: from now on, be the owner. */
 int  lab_be_owner(void);

@@ -23,19 +23,36 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LEAST_MB     256                     /* memory of a host */
 #define SPARE_MB     128                     /* of a host, for everything else */
 #define FREE_MB      512                     /* of this computer */
+#define FREE_DISK_MB 1024                    /* where the lab is */
 #define ROOM         20                      /* % of a host, after a move */
 #define MOST_EACH    16                      /* VMs on one host */
 #define MOST_WAIT    3600                    /* seconds */
 #define MOST_LENGTH  86400
 #define DEMO         "demo-"
 #define WORK_DISK_NAME DEMO "work"
+#define DEMO_VMS     "demo.list"
+#define DEMO_DISKS   "demo.disks"            /* copies of an image */
+#define APP_MB       512                     /* memory of a VM with an app */
+#define APP_DISK_MB  512                     /* what it may write */
+#define APP_CPU      10                      /* % */
+#define APPS_WAIT    240                     /* seconds, until all answer */
+#define APPS_IMAGE   "debian.img"
+#define APPS_READY   "vmm apps: ready"
+#define APPS_SIZE    65536                   /* of their script, as a disk */
+#define MASK         " systemd.mask="
+#define NO_WEB       MASK "nginx.service"
+#define NO_DATABASE  MASK "postgresql.service"
+#define NO_CACHE     MASK "redis-server.service"
 
 /* The VMs all start the normal guest. Their work is in one small disk that
  * they share, read-only. They pause again and again, so that this computer
@@ -45,6 +62,8 @@ struct work {
     const char *name, *script, *text;
     unsigned    memory_mb, cpu;              /* cpu: about what it uses, in % */
     bool        network;
+    const char *without;                     /* only for real apps: what must
+                                              * not start */
 };
 static const struct work works[LAB_WORKS] = {
     /* It reads from its disk, and talks over the network, a few times each
@@ -81,7 +100,64 @@ static const struct work works[LAB_WORKS] = {
         "done\n", 512, 50, false },
     [WORK_NOTHING] = { "nothing", NULL, NULL, 128, 100, true },
     [WORK_MIXED] = { "mixed", NULL, NULL, 128, 100, true },
+    [WORK_WEB] = { "web", NULL, NULL, APP_MB, APP_CPU, true,
+                   NO_DATABASE NO_CACHE },
+    [WORK_DATABASE] = { "database", NULL, NULL, APP_MB, APP_CPU, true,
+                        NO_WEB NO_CACHE },
+    [WORK_CACHE] = { "cache", NULL, NULL, APP_MB, APP_CPU, true,
+                     NO_WEB NO_DATABASE },
+    [WORK_WEB_DATABASE] = { "web-database", NULL, NULL, APP_MB, APP_CPU, true,
+                            NO_CACHE },
+    [WORK_APPS] = { "apps", NULL, NULL, APP_MB, APP_CPU, true, "" },
 };
+
+/*
+ * The work of the VMs with real apps. Debian starts it with "vmm.run=". It
+ * reads the name of the app from the command line of the kernel, and ends only
+ * with the VM. Apps and load are in the same VM, so they move together.
+ *
+ * Each app is asked a few times per second, which needs less than a tenth of a
+ * processor. All of them need the disk again and again, or a slow disk would
+ * hurt nobody: PostgreSQL writes each change, Redis saves every second, and
+ * Nginx reads the page from the disk, if it is larger than its buffer.
+ */
+static const char apps_script[] =
+    "app=$(sed -n 's/.*vmm\\.app=\\([a-z-]*\\).*/\\1/p' /proc/cmdline)\n"
+    "page=/var/www/html/demo.html\n"
+    "url=http://127.0.0.1/demo.html\n"
+    "sql() { su postgres -c \"psql -d demo -qAtc '$1'\" 2>/dev/null; }\n"
+    "case $app in *web*)\n"
+    "    [ -s $page ] || head -c 48000 /dev/urandom | base64 >$page\n"
+    "    echo 'directio 512; access_log off;' >/etc/nginx/conf.d/demo.conf\n"
+    "    systemctl reload nginx\n"
+    "    until curl -fs $url >/dev/null; do sleep 1; done\n"
+    "esac\n"
+    "case $app in *database*)\n"
+    "    until su postgres -c 'pg_isready -q'; do sleep 1; done\n"
+    "    if [ \"$(sql 'select count(*) from pgbench_accounts')\" != 500000 ]\n"
+    "    then\n"
+    "        su postgres -c 'dropdb --if-exists demo; createdb demo; '\\\n"
+    "'pgbench -q -i -s 5 demo' >/dev/null 2>&1\n"
+    "    fi\n"
+    "    until sql 'select 1 from pgbench_branches' | grep -q 1\n"
+    "    do sleep 1; done\n"
+    "esac\n"
+    "case $app in *cache*)\n"
+    "    until redis-cli ping 2>/dev/null | grep -q PONG; do sleep 1; done\n"
+    "    redis-cli config set appendonly yes >/dev/null\n"
+    "esac\n"
+    "echo '" APPS_READY "'\n"
+    "ping -q -i 0.2 " NET_PREFIX "1 >/dev/null 2>&1 &\n"
+    "again() { while :; do \"$@\" >/dev/null 2>&1; sleep 0.4; done; }\n"
+    "case $app in *web*) again ab -q -n 10 -c 2 $url & esac\n"
+    /* -L: what is too late is left out, and not done later all at once */
+    "case $app in *database*) again su postgres -c "
+    "'pgbench -n -c 2 -R 20 -L 2000 -T 1000000 demo' & esac\n"
+    "case $app in *cache*) again redis-benchmark -q -n 200 -c 4 -r 10000 "
+    "-t set,get & esac\n"
+    "wait\n"
+    "exit\n";
+
 static const char *const modes[] = { "off", "advise", "auto" };
 static const char *const levels[] = { "mild", "medium", "severe" };
 const char *const lab_setup_options[] = {
@@ -89,16 +165,27 @@ const char *const lab_setup_options[] = {
     "for", "mode", NULL
 };
 
-/* What the VM with this number on its host does */
-static const struct work *work_of(const struct lab_setup *s, unsigned number)
-{
-    return &works[s->work != WORK_MIXED ? s->work
-                  : number % 2 ? WORK_CPU : WORK_DISK];
-}
-
 static unsigned vms_of(const struct lab_setup *s, unsigned host)
 {
     return s->vms[s->vm_counts == 1 ? 0 : host];
+}
+
+/* What the VM with this number on its host does */
+static const struct work *work_of(const struct lab_setup *s, unsigned host,
+                                  unsigned number)
+{
+    if (s->work == WORK_MIXED)
+        return &works[number % 2 ? WORK_CPU : WORK_DISK];
+    if (s->work != WORK_APPS)
+        return &works[s->work];
+    for (unsigned h = 0; h < host; h++)
+        number += vms_of(s, h);
+    return &works[WORK_WEB + number % (WORK_APPS - WORK_WEB)];
+}
+
+static bool has_apps(const struct lab_setup *s)
+{
+    return works[s->work].without != NULL;
 }
 
 /* ---- One value alone ----------------------------------------------------- */
@@ -289,7 +376,8 @@ bool lab_setup_set(struct lab_setup *s, const char *option, const char *value,
                 return true;
             }
         return wrong(a, option, "the work of the VMs is mixed, disk, cpu, "
-                     "memory or nothing");
+                     "memory, nothing, web, database, cache, web-database or "
+                     "apps");
     }
     if (strcmp(option, "after") == 0)
         return whole(value, 0, MOST_WAIT, &s->after) ||
@@ -333,8 +421,9 @@ void lab_setup_start(struct lab_setup *s)
 static bool is_felt(const struct lab_setup *s, unsigned host, unsigned fault)
 {
     for (unsigned i = 0; i < vms_of(s, host); i++) {
-        const struct work *w = work_of(s, i);
-        if (fault == CPU_LIMIT ? w == &works[WORK_CPU] ||
+        const struct work *w = work_of(s, host, i);
+        if (w->without ? fault != CPU_LIMIT && fault != MEMORY_LIMIT
+            : fault == CPU_LIMIT ? w == &works[WORK_CPU] ||
                                  w == &works[WORK_MEMORY]
             : fault == MEMORY_LIMIT ? w == &works[WORK_MEMORY]
                                     : w == &works[WORK_DISK])
@@ -356,7 +445,7 @@ static bool is_sick(const struct lab_setup *s, unsigned host)
 static bool has_room(const struct lab_setup *s, unsigned from,
                      const unsigned *used, const unsigned *busy)
 {
-    unsigned more = work_of(s, 0)->memory_mb;
+    unsigned more = work_of(s, from, 0)->memory_mb;
     for (unsigned h = 0; h < s->hosts; h++)
         if (h != from && !is_sick(s, h) &&
             (used[h] + more) * 100 <= s->memory_mb * (100 - ROOM) &&
@@ -365,11 +454,39 @@ static bool has_room(const struct lab_setup *s, unsigned from,
     return false;
 }
 
+/* Is there an image for the apps, and space for a copy for each VM? */
+static bool check_apps(unsigned total, struct lab_advice *a,
+                       unsigned *disk_mb)
+{
+    char image[PATH_MAX], what[64];
+    const char *why;
+    struct stat st;
+    if (!find_supplied(APPS_IMAGE, image))
+        return wrong(a, "work", "real apps need an image of Debian, and it is "
+                     "missing. First run: make debian");
+    if (total >= MOST_VMS)
+        return wrong(a, "vms", "%u VMs with apps are too many: a lab has "
+                     "disks for %d", total, MOST_VMS - 1);
+    int fd = lab_open_image(image, &why);
+    if (fd < 0 || fstat(fd, &st) < 0) {
+        if (fd >= 0)
+            close(fd);
+        return wrong(a, "work", "%s: %s", image, fd < 0 ? why
+                     : strerror(errno));
+    }
+    close(fd);
+    *disk_mb = total * ((unsigned)(st.st_blocks >> 11) + 1 + APP_DISK_MB);
+    snprintf(what, sizeof what, "the disks of %u VM%s need", total,
+             total == 1 ? "" : "s");
+    why = lab_space_error(what, (unsigned long long)*disk_mb << 20);
+    return !why || wrong(a, "vms", "%s", why);
+}
+
 bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a)
 {
     struct lab_computer c;
     unsigned total = 0, memory = 0, sick = 0, used[LAB_MOST] = { 0 };
-    unsigned busy[LAB_MOST] = { 0 }, busiest = 0;
+    unsigned busy[LAB_MOST] = { 0 }, busiest = 0, disk = 0;
     lab_look(&c);
     memset(a, 0, sizeof *a);
     if (s->controller > s->hosts)
@@ -390,9 +507,10 @@ bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a)
                              "are only %u hosts", h + 1, s->hosts);
     for (unsigned h = 0; h < s->hosts; h++) {
         for (unsigned i = 0; i < vms_of(s, h); i++) {
-            const struct work *w = work_of(s, i);
+            const struct work *w = work_of(s, h, i);
             used[h] += w->memory_mb;
-            busy[h] += w->script && w != &works[WORK_DISK] ? w->cpu : 0;
+            busy[h] += w->without || (w->script && w != &works[WORK_DISK])
+                           ? w->cpu : 0;
         }
         total += vms_of(s, h);
         memory += used[h];
@@ -409,6 +527,8 @@ bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a)
         return wrong(a, "vms", "%u VMs need %s, but only %s of this computer "
                      "are free now, and %s of them should stay free", total,
                      size(memory), size(c.free_mb), size(FREE_MB));
+    if (total && has_apps(s) && !check_apps(total, a, &disk))
+        return false;
 
     /* From here on, everything is possible, but not always useful. */
     snprintf(a->summary, sizeof a->summary, "%u host%s with %u processor%s "
@@ -417,6 +537,9 @@ bool lab_setup_check(const struct lab_setup *s, struct lab_advice *a)
              s->cpus == 1 ? "" : "s", size(s->memory_mb), total,
              total == 1 ? "" : "s", total == 1 ? "s" : "", size(memory),
              size(c.free_mb));
+    if (disk)
+        note(a, "Each VM gets its own copy of Debian. All of them need up to "
+                "%s on the disk until the lab stops.", size(disk));
     if (s->hosts == 1)
         note(a, "With one host, no VM can move, and there is nothing to "
                 "compare it with. Three hosts are better.");
@@ -505,12 +628,46 @@ static bool exists(const char *host, const char *name)
            access(path, F_OK) == 0;
 }
 
-/* The names of all VMs that a setup has made. Nothing else is ever deleted. */
-static unsigned read_list(char names[][NAME_MAX_LENGTH + 1], unsigned most)
+bool lab_has_vm(const char *host, const char *name)
+{
+    return exists(host, name);
+}
+
+const char *lab_space_error(const char *what, unsigned long long bytes)
+{
+    static char why[250];
+    char folder[PATH_MAX];
+    struct statvfs s;
+    if (!path_in(folder, "%s", ""))
+        return "cannot find the folder of the lab";
+    /* Before the first lab, some of these folders do not exist. */
+    char *end = folder + strlen(folder);
+    while (statvfs(folder, &s) < 0 && errno == ENOENT && end > folder + 1) {
+        end = strrchr(folder, '/');
+        end = end == folder ? end + 1 : end;
+        *end = '\0';
+    }
+    if (statvfs(folder, &s) < 0)
+        return "cannot find out how much space the disk has";
+    unsigned need = (unsigned)(bytes >> 20) + 1;
+    unsigned left = (unsigned)((unsigned long long)s.f_bavail * s.f_frsize >>
+                               20);
+    if (need + FREE_DISK_MB <= left)
+        return NULL;
+    snprintf(why, sizeof why, "%s %s, but only %s of the disk are free, and "
+             "%s of them should stay free", what, size(need), size(left),
+             size(FREE_DISK_MB));
+    return why;
+}
+
+/* The names of all VMs, or of all copies of an image, that a setup has made.
+ * Nothing else is ever deleted. */
+static unsigned read_list(const char *list, char names[][NAME_MAX_LENGTH + 1],
+                          unsigned most)
 {
     char path[PATH_MAX], line[80];
     unsigned count = 0;
-    FILE *f = path_in(path, "demo.list") ? fopen(path, "re") : NULL;
+    FILE *f = path_in(path, "%s", list) ? fopen(path, "re") : NULL;
     while (f && count < most && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = '\0';
         if (store_name_is_valid(line) &&
@@ -522,10 +679,10 @@ static unsigned read_list(char names[][NAME_MAX_LENGTH + 1], unsigned most)
     return count;
 }
 
-static bool add_to_list(const char *name)
+static bool add_to_list(const char *list, const char *name)
 {
     char path[PATH_MAX];
-    FILE *f = path_in(path, "demo.list") ? fopen(path, "ae") : NULL;
+    FILE *f = path_in(path, "%s", list) ? fopen(path, "ae") : NULL;
     return f && (fprintf(f, "%s\n", name) > 0) + (fclose(f) == 0) == 2;
 }
 
@@ -536,19 +693,31 @@ static bool host_is_up(unsigned i)
     return jobs_host_exists(name);
 }
 
-/* Removes the work, and its file. */
-static int remove_work(void)
+/* Removes a disk from the lab, and its file. */
+static int remove_disk(const char *name)
 {
-    static const char *const gone[] = { "lab", "disk", WORK_DISK_NAME,
-                                        "--remove", NULL };
+    const char *gone[] = { "lab", "disk", name, "--remove", NULL };
     char path[PATH_MAX];
     int result = jobs_run_silent(gone);
     if (result != EXIT_OK && result != EXIT_NOT_FOUND)
-        return fail(EXIT_FAILED, "the disk '%s' is still in use",
-                    WORK_DISK_NAME);
-    if (path_in(path, WORK_DISK_NAME ".img"))
+        return fail(EXIT_FAILED, "the disk '%s' is still in use", name);
+    if (path_in(path, "%s.img", name))
         unlink(path);
     return EXIT_OK;
+}
+
+static int remove_disks(void)
+{
+    static char names[MOST_VMS * 4][NAME_MAX_LENGTH + 1];
+    unsigned count = read_list(DEMO_DISKS, names, MOST_VMS * 4);
+    char path[PATH_MAX];
+    int result = count ? remove_disk(WORK_DISK_NAME) : EXIT_OK, one;
+    for (unsigned i = 0; i < count; i++)
+        if ((one = remove_disk(names[i])))
+            result = one;
+    if (!result && path_in(path, DEMO_DISKS))
+        unlink(path);
+    return result;
 }
 
 /* The lab must run. VMs of hosts that are not there are forgotten. */
@@ -560,9 +729,9 @@ static int remove_demo(void)
                                           NULL };
     static const char *const clear[] = { "fault", "clear", NULL };
     char path[PATH_MAX];
-    unsigned count = read_list(names, MOST_VMS * 4), left = 0;
+    unsigned count = read_list(DEMO_VMS, names, MOST_VMS * 4), left = 0;
     if (!count)
-        return EXIT_OK;
+        return remove_disks();
     progress("Deleting %u demo VM%s", count, count == 1 ? "" : "s");
     jobs_run(clear, true);
     jobs_run(off, true);
@@ -592,9 +761,10 @@ static int remove_demo(void)
     jobs_run(advise, true);                  /* as in a new lab */
     if (left)
         return fail(EXIT_FAILED, "%u demo VMs could not be deleted", left);
-    if (path_in(path, "demo.list"))
+    if (path_in(path, DEMO_VMS))
         unlink(path);
-    return remove_work();
+    int result = remove_disks(), work = remove_disk(WORK_DISK_NAME);
+    return result ? result : work;
 }
 
 /* Only one of these at a time. */
@@ -722,13 +892,33 @@ static int start_lab(const struct lab_setup *s)
     return code;
 }
 
+/* The script for the apps is a whole disk, so nobody has to mount it. The
+ * shell skips the empty lines at its end. */
+static int make_apps_work(void)
+{
+    static char text[APPS_SIZE];
+    const char *add[] = { "lab", "disk", WORK_DISK_NAME, "--image", NULL,
+                          NULL };
+    char file[PATH_MAX];
+    int result = remove_disk(WORK_DISK_NAME);
+    if (result)
+        return result;
+    memset(text, '\n', sizeof text);
+    memcpy(text, apps_script, sizeof apps_script - 1);
+    FILE *f = path_in(file, WORK_DISK_NAME ".img") ? fopen(file, "we") : NULL;
+    if (!f || (fwrite(text, sizeof text, 1, f) == 1) + (fclose(f) == 0) != 2)
+        return fail(EXIT_FAILED, "cannot write %s: %s", file, strerror(errno));
+    add[4] = file;
+    return jobs_run(add, true);
+}
+
 /* One small image with the work for all VMs. */
 static int make_work(void)
 {
     char folder[PATH_MAX], file[PATH_MAX], path[PATH_MAX];
     const char *add[] = { "lab", "disk", WORK_DISK_NAME, "--image", file,
                           NULL };
-    int result = remove_work(), status = 1;
+    int result = remove_disk(WORK_DISK_NAME), status = 1;
     if (result)
         return result;
     if (!path_in(folder, "demo") || !path_in(file, WORK_DISK_NAME ".img") ||
@@ -761,19 +951,103 @@ static int make_work(void)
     return jobs_run(add, true);
 }
 
+/* Does the lab, or a file in its folder, have a disk with this name? */
+static bool disk_exists(const char *name)
+{
+    char path[PATH_MAX], line[PATH_MAX + 64];
+    struct stat st;
+    bool found = path_in(path, "%s.img", name) && lstat(path, &st) == 0;
+    FILE *f = path_in(path, "disks.list") ? fopen(path, "re") : NULL;
+    size_t n = strlen(name);
+    while (f && !found && fgets(line, sizeof line, f))
+        found = strncmp(line, name, n) == 0 && line[n] == '\t';
+    if (f)
+        fclose(f);
+    return found;
+}
+
+/* Its own Debian. It is in the list before it exists, so that it is found
+ * whatever happens. */
+static int make_system(const char *name, char path[PATH_MAX])
+{
+    char image[PATH_MAX], file[PATH_MAX];
+    const char *add[] = { "lab", "disk", name, "--image", file, NULL };
+    int result = lab_disk_path(name, path, file);
+    if (result)
+        return result;
+    if (!find_supplied(APPS_IMAGE, image))
+        return fail(EXIT_FAILED, "the image of Debian is missing. First run: "
+                                 "make debian");
+    if (!add_to_list(DEMO_DISKS, name))
+        return fail(EXIT_FAILED, "cannot write the list of demo disks: %s",
+                    strerror(errno));
+    result = lab_copy_image(image, file);
+    return result ? result : jobs_run(add, true);
+}
+
+/* A VM has this lock until it ends. */
+static bool has_ended(const char *host, const char *name)
+{
+    char path[PATH_MAX];
+    int fd = path_in(path, "%s/%s/lock", host, name)
+                 ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    bool ended = fd < 0 || flock(fd, LOCK_SH | LOCK_NB) == 0;
+    if (fd >= 0)
+        close(fd);
+    return ended;
+}
+
+/* Each VM says on its console when its apps have answered. They all start at
+ * once, so there is one time limit for all of them. */
+static int wait_for_apps(unsigned count)
+{
+    static char names[MOST_VMS][NAME_MAX_LENGTH + 1];
+    time_t end = time(NULL) + APPS_WAIT;
+    count = read_list(DEMO_VMS, names, count < MOST_VMS ? count : MOST_VMS);
+    for (unsigned i = 0; i < count;) {
+        char path[PATH_MAX], line[512], host[16] = "";
+        bool ready = false, ended;
+        for (unsigned h = 1; h <= LAB_MOST && !host[0]; h++) {
+            snprintf(host, sizeof host, "lab%u", h);
+            if (!exists(host, names[i]))
+                host[0] = '\0';
+        }
+        ended = has_ended(host, names[i]);
+        FILE *f = path_in(path, "%s/%s/console.log", host, names[i])
+                      ? fopen(path, "re") : NULL;
+        while (f && !ready && fgets(line, sizeof line, f))
+            ready = strstr(line, APPS_READY) != NULL;
+        if (f)
+            fclose(f);
+        if (ready && !ended) {
+            i++;
+            continue;
+        }
+        if (ended || time(NULL) >= end)
+            return fail(EXIT_FAILED, "the lab runs, but the apps in %s %s. "
+                        "See: vmostafa --host %s log %s", names[i], ended
+                        ? "have ended" : "did not answer in time", host,
+                        names[i]);
+        progress("Debian starts. The apps of %u of %u VMs answer", i, count);
+        sleep(1);
+    }
+    return EXIT_OK;
+}
+
 static int start_demo_vm(const struct lab_setup *s, unsigned host,
                          unsigned number)
 {
     static unsigned next = 1;
-    const struct work *w = work_of(s, number);
+    const struct work *w = work_of(s, host, number);
     char place[16], name[NAME_MAX_LENGTH + 1], memory[16];
-    char disk[PATH_MAX], command[64];
+    char disk[PATH_MAX], system[PATH_MAX], command[256];
+    int result;
     bool taken = true;
     unsigned n = 0;
     /* Your own VMs may have such names, too. */
     for (; taken; next++) {
-        taken = false;
         snprintf(name, sizeof name, DEMO "%u", next);
+        taken = w->without && disk_exists(name);
         for (unsigned h = 1; h <= LAB_MOST; h++) {
             snprintf(place, sizeof place, "lab%u", h);
             taken = taken || exists(place, name);
@@ -786,16 +1060,25 @@ static int start_demo_vm(const struct lab_setup *s, unsigned host,
     n = 7;
     if (!w->network)
         words[n++] = "--no-net";
-    if (w->script) {
+    if (w->without) {
+        if ((result = make_system(name, system)))
+            return result;
+        words[n++] = "--image";
+        words[n++] = system;
+        snprintf(command, sizeof command, "vmm.run=/dev/vdb vmm.app=%s%s",
+                 w->name, w->without);
+    } else if (w->script) {
+        snprintf(command, sizeof command, "vmm.run=/disk/%s", w->script);
+    }
+    if (w->without || w->script) {
         if (!path_in(disk, "disks/" WORK_DISK_NAME ",ro"))
             return EXIT_FAILED;
-        snprintf(command, sizeof command, "vmm.run=/disk/%s", w->script);
         words[n++] = "--disk";
         words[n++] = disk;
         words[n++] = "--cmd";
         words[n++] = command;
     }
-    if (!add_to_list(name))
+    if (!add_to_list(DEMO_VMS, name))
         return fail(EXIT_FAILED, "cannot write the list of demo VMs: %s",
                     strerror(errno));
     return jobs_run(words, true);
@@ -816,7 +1099,8 @@ static int fill_lab(const struct lab_setup *s)
         snprintf(name, sizeof name, "lab%u", h + 1);
         jobs_run_silent(clear);              /* refused if it has no mark */
     }
-    if (total && s->work != WORK_NOTHING && (result = make_work()))
+    if (total && s->work != WORK_NOTHING &&
+        (result = has_apps(s) ? make_apps_work() : make_work()))
         return result;
     for (unsigned h = 0; h < s->hosts; h++)
         for (unsigned i = 0; i < vms_of(s, h); i++) {
@@ -825,6 +1109,8 @@ static int fill_lab(const struct lab_setup *s)
                 return fail(result, "the lab runs, but a VM could not be "
                                     "started on lab%u", h + 1);
         }
+    if (total && has_apps(s) && (result = wait_for_apps(total)))
+        return result;
     if (total) {
         /* Starting is hard work, too. It must not look like a fault. */
         progress("All VMs run. Waiting until they are measured");

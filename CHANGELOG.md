@@ -4,6 +4,12 @@
 
 - The window has a checkbox that turns the network for VMs on or off. The desktop asks for
   the password.
+- Real apps in the lab: Nginx, PostgreSQL, Redis, Nginx with PostgreSQL, or a different one
+  for each VM. In **Set up a lab**, or with `vmostafa lab setup --work`.
+- In **New VM**, Linux can start from a disk of the lab, or from a copy of any image file.
+  The copy can be stopped, and the image itself never changes.
+- The window refuses to start Linux from a disk when there is none, and a path that is too
+  long. Before, it created a VM without the disk.
 
 ## v1.1: a new style (30 December 2026)
 

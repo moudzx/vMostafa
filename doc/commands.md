@@ -125,11 +125,31 @@ Simulated hosts on this computer. They are called `lab1`, `lab2` and so on.
 | `--mem SIZE` | both | Memory of each host (default `2G`) |
 | `--controller HOST` | both | Run it on this host. By default, it is outside, where no fault reaches it. |
 | `--vms N[,N...]` | `setup` | VMs of each host: one number for all, or one for each (default 2) |
-| `--work KIND` | `setup` | `mixed` (default), `disk`, `cpu`, `memory` or `nothing` |
+| `--work KIND` | `setup` | `mixed` (default), `disk`, `cpu`, `memory` or `nothing`. Or real apps, see below. |
 | `--sick HOST:FAULT:STRENGTH[,...]` | `setup` | Who gets sick, and of what |
 | `--after SECONDS`, `--for SECONDS` | `setup` | When (default 30), and for how long (default 0: until you heal it) |
 | `--mode MODE` | `setup` | `off`, `advise` or `auto` (default) |
 | `--check` | `setup` | Only say if this is possible |
+
+### Real apps in the lab
+
+| `--work` | In each VM |
+|---|---|
+| `web` | Web server (Nginx) |
+| `database` | Database (PostgreSQL) |
+| `cache` | Cache (Redis) |
+| `web-database` | Nginx and PostgreSQL |
+| `apps` | A different one of these four for each VM |
+
+```bash
+make debian                           # once, if guest/out/debian.img is missing
+vmostafa lab setup --work web-database --vms 1 --sick lab1:disk-delay:severe
+```
+
+Each VM gets its own copy of `guest/out/debian.img` and 512 MB of memory, and up to 512 MB
+more on the disk for what it writes. 1 GB of the disk must stay free. The lab is ready when
+all apps have answered. That may take up to 4 minutes, and then it gives up.
+`vmostafa lab down --demo` deletes the VMs and the copies.
 
 ### Making a host sick
 

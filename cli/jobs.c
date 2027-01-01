@@ -46,7 +46,7 @@
 struct order {
     char op[16], name[CLUSTER_NAME + 1], place[16], to[CLUSTER_NAME + 1];
     char snapshot[CLUSTER_NAME + 1], memory[16], new_disk[16];
-    char disk[MOST_IMAGE], fault[16], strength[16];
+    char disk[MOST_IMAGE], image[MOST_IMAGE], fault[16], strength[16];
     long long cpu, disks, no_net, boot, seconds;
 };
 
@@ -277,6 +277,16 @@ void jobs_print_files(FILE *f)
 
 /* ---- Work that needs more than one command ------------------------------- */
 
+/* A copy of an image, as a disk of the lab. The original stays as it is. */
+static int copy_to_lab(const struct order *o, const char *file)
+{
+    const char *add[] = { "lab", "disk", o->name, "--image", file, NULL };
+    int result = lab_copy_image(o->image, file);
+    if (result == EXIT_OK && (result = jobs_run(add, true)) != EXIT_OK)
+        unlink(file);
+    return result;
+}
+
 /* A new disk, and then the VM. Without the VM, the disk goes away again. */
 static int create_vm(const struct order *o)
 {
@@ -299,6 +309,10 @@ static int create_vm(const struct order *o)
         snprintf(path, sizeof path, "%.4000s/%s.img", folder, o->name);
         strcpy(file, path);
         result = make_disk(path, o->new_disk);
+    } else if (o->image[0]) {                /* only for the lab */
+        result = lab_disk_path(o->name, path, file);
+        if (result == EXIT_OK)
+            result = copy_to_lab(o, file);
     } else if (o->disk[0] && lab) {
         result = lab_disk_path(o->disk, path, file);
     } else if (o->disk[0]) {
@@ -321,11 +335,11 @@ static int create_vm(const struct order *o)
     if (o->no_net)
         words[n++] = "--no-net";
     if (path[0]) {
-        words[n++] = o->boot && !o->new_disk[0] ? "--image" : "--disk";
+        words[n++] = o->boot ? "--image" : "--disk";
         words[n++] = path;
     }
     result = jobs_run(words, false);
-    if (result && o->new_disk[0]) {
+    if (result && (o->new_disk[0] || o->image[0])) {
         const char *gone[] = { "lab", "disk", o->name, "--remove", NULL };
         if (!lab || jobs_run(gone, true) == EXIT_OK)
             unlink(file);
@@ -406,7 +420,7 @@ bool jobs_host_exists(const char *name)
     return access(path, F_OK) == 0;
 }
 
-/* Returns false if one of them is there, but is no text or too long. */
+/* Returns false if one of them is there, but too long. */
 static bool get_texts(const char *body, struct order *o)
 {
     const struct { const char *name; char *to; size_t size; } texts[] = {
@@ -416,6 +430,7 @@ static bool get_texts(const char *body, struct order *o)
         { "memory", o->memory, sizeof o->memory },
         { "new_disk", o->new_disk, sizeof o->new_disk },
         { "disk", o->disk, sizeof o->disk },
+        { "image", o->image, sizeof o->image },
         { "fault", o->fault, sizeof o->fault },
         { "strength", o->strength, sizeof o->strength },
     };
@@ -423,12 +438,16 @@ static bool get_texts(const char *body, struct order *o)
         { "cpu", &o->cpu }, { "disks", &o->disks }, { "no_net", &o->no_net },
         { "boot", &o->boot }, { "seconds", &o->seconds },
     };
+    bool fit = true;
     for (unsigned i = 0; i < sizeof texts / sizeof texts[0]; i++)
-        if (!json_get_text(body, texts[i].name, texts[i].to, texts[i].size))
+        if (!json_get_text(body, texts[i].name, texts[i].to, texts[i].size)) {
+            /* Without this, a VM would start without the disk it needs. */
+            fit = fit && !texts[i].to[0];
             texts[i].to[0] = '\0';
+        }
     for (unsigned i = 0; i < sizeof numbers / sizeof numbers[0]; i++)
         json_get_number(body, numbers[i].name, numbers[i].to);
-    return o->op[0] != '\0';
+    return fit && o->op[0] != '\0';
 }
 
 /* A VM on this computer or in the lab. */
@@ -595,6 +614,24 @@ void jobs_print_setup(FILE *f, const char *body)
     fputs("]}\n", f);
 }
 
+/* A large image for a VM of the lab. Nothing is copied here yet. */
+static const char *check_copy(const struct order *o)
+{
+    const char *why = NULL;
+    if (!o->place[0])
+        return "only hosts of the lab need a copy of an image";
+    if (o->disk[0] || o->new_disk[0])
+        return "a VM gets only one disk here";
+    if (!is_image(o->image))
+        return "a disk image needs a full path to a file that ends in .img";
+    if (lab_has_vm(o->place, o->name))
+        return "there is a VM with this name already";
+    int fd = lab_open_image(o->image, &why);
+    if (fd >= 0)
+        close(fd);
+    return why;
+}
+
 static const char *check_create(const struct order *o)
 {
     const char *error = check_vm(o);
@@ -610,6 +647,29 @@ static const char *check_create(const struct order *o)
         return "a disk image needs a full path to a file that ends in .img";
     if (o->disk[0] && o->place[0] && !store_name_is_valid(o->disk))
         return "there is no such disk in the lab";
+    if (o->boot && o->new_disk[0])
+        return "a new disk is empty, so Linux cannot start from it";
+    if (o->boot && !o->disk[0] && !o->image[0])
+        return "Linux can only start from a disk, and none was chosen";
+    return o->image[0] ? check_copy(o) : NULL;
+}
+
+static char *job_text(const struct job *j);
+
+/* The job that copies an image for this VM now, or NULL */
+static struct job *find_copy(const struct order *o)
+{
+    for (unsigned i = 0; i < MOST_JOBS; i++) {
+        struct job *j = &jobs[i];
+        if (!j->id || !j->running || strcmp(j->op, "create") != 0 ||
+            strcmp(j->name, o->name) != 0 || strcmp(j->place, o->place) != 0)
+            continue;
+        char *text = job_text(j);
+        bool copies = text && strncmp(text, "Copying", 7) == 0;
+        free(text);
+        if (copies)
+            return j;
+    }
     return NULL;
 }
 
@@ -657,7 +717,12 @@ unsigned jobs_order(const char *body, const char **why)
         error = "this is not the name of a snapshot";
     bool net_up = strcmp(o.op, NETWORK_UP) == 0;
     bool net = net_up || strcmp(o.op, NETWORK_DOWN) == 0;
-    bool alone = !create && !forget && !net; /* it needs one command only */
+    bool halt = strcmp(o.op, "stop-copy") == 0;
+    /* it needs one command only */
+    bool alone = !create && !forget && !net && !halt;
+    struct job *copy = halt ? find_copy(&o) : NULL;
+    if (halt && !copy)
+        error = "no image is being copied for this VM";
     static struct lab_advice advice;
     bool up = strcmp(o.op, "lab-up") == 0, down = strcmp(o.op, "lab-down") == 0;
     if (up || down)
@@ -690,6 +755,9 @@ unsigned jobs_order(const char *body, const char **why)
         *why = "too much is going on. Wait until something is done";
         return 0;
     }
+    /* Nobody else waits for this process, so its number is still right. */
+    if (copy)
+        kill(copy->pid, SIGTERM);
     memset(j, 0, sizeof *j);
     j->out_fd = memfd_create("job", MFD_CLOEXEC);
     fflush(NULL);
@@ -697,8 +765,11 @@ unsigned jobs_order(const char *body, const char **why)
     if (j->pid == 0) {
         if (alone && !both)
             become(words);
-        int code = create ? create_vm(&o) : both ? delete_lab_vm(&o)
-                 : net ? network_from_window(net_up) : forget_snapshot(&o);
+        if (halt)
+            printf("The copy for %s is being stopped\n", o.name);
+        int code = halt ? EXIT_OK : create ? create_vm(&o)
+                 : both ? delete_lab_vm(&o) : net ? network_from_window(net_up)
+                 : forget_snapshot(&o);
         fflush(NULL);
         _exit(code);
     }

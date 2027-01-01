@@ -256,9 +256,7 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
   <div class="field"><label for="c-cpu">CPU limit in %</label>
     <input type="number" id="c-cpu" min="1" max="100" value="100"></div>
   <div class="field"><label for="c-disk">Disk</label>
-    <select id="c-disk"><option value="none">None</option>
-      <option value="new">A new, empty one</option>
-      <option value="old">One that exists</option></select></div>
+    <select id="c-disk"></select></div>
   <div class="field" id="c-size-row"><label for="c-size">Its size</label>
     <select id="c-size"><option value="256M">256 MB</option>
       <option value="1G" selected>1 GB</option><option value="4G">4 GB</option>
@@ -337,6 +335,11 @@ dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
       <option value="disk">Disk and network</option>
       <option value="cpu">Processor</option>
       <option value="memory">Memory</option>
+      <option value="web">Web server (Nginx)</option>
+      <option value="database">Database (PostgreSQL)</option>
+      <option value="cache">Cache (Redis)</option>
+      <option value="web-database">Web and database</option>
+      <option value="apps">A different app each</option>
       <option value="nothing">Nothing</option></select></div>
   <div class="field"><label for="l-mode">When a host is sick</label>
     <select id="l-mode" data-option="mode">
@@ -811,7 +814,7 @@ const DOING = { start: "Starting", stop: "Stopping", kill: "Turning off",
   pause: "Pausing", resume: "Continuing", delete: "Deleting",
   create: "Creating", migrate: "Moving", cancel: "Stopping the move of",
   snapshot: "Saving", restore: "Restoring", forget: "Deleting the snapshot",
-  limit: "Limiting", inject: "Making sick", heal: "Healing",
+  "stop-copy": "Stopping the copy for", limit: "Limiting", inject: "Making sick", heal: "Healing",
   "lab-up": "Setting up", "lab-down": "Stopping",
   "network-up": "Turning on", "network-down": "Turning off",
   clear: "Clearing the mark of", mode: "Changing the mode to" };
@@ -841,7 +844,8 @@ function showTasks() {
     const doing = `${DOING[j.op] || j.op} ${j.name}`;
     const p = j.text.match(/Round (\d+): (\d+) MB sent, (\d+) MB left/);
     const failed = !j.running && j.code;
-    const step = /^(lab|network)-/.test(j.op)
+    const copies = j.running && j.op === "create" && /^Copying/.test(j.text);
+    const step = copies || /^(lab|network)-/.test(j.op)
       ? clean(j.text.split("\n").pop()) : "";
     t.li.className = failed ? "failed" : "";
     say(t.text, j.running ? doing + (p ? `: ${p[2]} MB sent, ${p[3]} MB left`
@@ -852,9 +856,11 @@ function showTasks() {
     t.bar.ariaLabel = doing;
     if (p) t.bar.value = Number(p[2]) / Math.max(1, Number(p[2]) + Number(p[3]));
     const stop = j.running && j.op === "migrate";
-    t.button.hidden = !stop && !failed;
-    say(t.button, stop ? "Stop the move" : "Close");
-    t.button.onclick = stop
+    t.button.hidden = !stop && !copies && !failed;
+    say(t.button, stop ? "Stop the move" : copies ? "Stop the copy" : "Close");
+    t.button.onclick = copies
+      ? () => order({ op: "stop-copy", place: j.place, name: j.name })
+      : stop
       ? () => order({ op: "cancel", place: j.place, name: j.name })
       : () => { closed.add(j.id); showTasks(); };
   }
@@ -934,38 +940,55 @@ function freeName(start) {
   while (used.includes(start + n)) n++;
   return start + n;
 }
+const DISKS = [["none", "None"], ["new", "A new, empty one"],
+  ["old", "One that exists"]];
+// A lab disk may hold anything, but who copies an image wants to start it.
+function createDisk() {
+  const lab = $("c-where").value !== "";
+  choices($("c-disk"), lab ? [...DISKS, ["copy", "A copy of an image file"]]
+    : DISKS, true);
+  $("c-boot").checked = !lab || $("c-disk").value === "copy";
+  createFields();
+}
 function createFields() {
   const lab = $("c-where").value !== "", disk = $("c-disk").value;
   const used = allVms().flatMap(v => v.vm.disks.map(d => d.file));
   $("c-size-row").hidden = disk !== "new";
-  $("c-image-row").hidden = $("c-boot-row").hidden = disk !== "old" || lab;
+  $("c-image-row").hidden = disk !== (lab ? "copy" : "old");
+  $("c-boot-row").hidden = disk !== "old" && disk !== "copy";
   $("c-old-row").hidden = disk !== "old" || !lab;
-  if (lab) $("c-boot").checked = false;
   const free = labDisks().filter(d => !used.some(u => u.endsWith("/" + d)));
   choices($("c-old"), free.map(d => [d, d]), true);
-  $("images").replaceChildren(...last.images.filter(i => !used.includes(i))
+  $("images").replaceChildren(...last.images.filter(i => lab || !used.includes(i))
     .map(i => { const o = make("option"); o.value = i; return o; }));
-  say($("c-hint"), !lab && $("c-net").checked && !last.network
+  const little = /^(128|256)M$/.test($("c-memory").value);
+  say($("c-hint"), lab && !$("c-boot-row").hidden && $("c-boot").checked
+    ? "A complete Linux, such as Debian, needs at least 512 MB of memory." +
+      (little ? " Choose more above." : "") + (disk === "copy" ? " The image " +
+      "is copied into the lab first, and the original does not change." : "")
+    : !lab && $("c-net").checked && !last.network
     ? "The network is off, so the VM starts without it. " +
       (own && own.box.isConnected ? "You can turn it on in the window, under " +
         "This computer." : "At the terminal: sudo vmostafa network up") : "");
 }
 $("new").onclick = () => {
   $("c-name").value = freeName("vm");
-  $("c-boot").checked = true;
   $("c-image").value = "";
   placesToChoose("c-where");
-  createFields();
+  createDisk();
   openDialog("create");
   $("c-name").select();
 };
-for (const id of ["c-where", "c-disk", "c-net"]) $(id).onchange = createFields;
+for (const id of ["c-where", "c-disk"]) $(id).onchange = createDisk;
+for (const id of ["c-net", "c-boot", "c-memory"]) $(id).onchange = createFields;
 setUp("create", () => {
   const disk = $("c-disk").value, place = $("c-where").value;
   const body = { op: "create", name: $("c-name").value.trim(), place,
     memory: $("c-memory").value, cpu: Math.trunc(Number($("c-cpu").value)),
-    no_net: $("c-net").checked ? 0 : 1, boot: $("c-boot").checked ? 1 : 0 };
+    no_net: $("c-net").checked ? 0 : 1,
+    boot: !$("c-boot-row").hidden && $("c-boot").checked ? 1 : 0 };
   if (disk === "new") body.new_disk = $("c-size").value;
+  if (disk === "copy") body.image = $("c-image").value.trim() || "-";
   if (disk === "old") body.disk = place ? $("c-old").value || "-"
     : $("c-image").value.trim() || "-";
   return body;

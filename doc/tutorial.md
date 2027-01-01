@@ -143,6 +143,15 @@ The lab simulates several hosts on your computer, so nothing real has to break.
 On each host, one VM reads from its disk all the time, and the other one only computes. So
 the second one never has disk requests, and does not feel a slow disk.
 
+**With real apps:** under **The VMs work with**, choose for example **Web and database**.
+Each VM is then a Debian with Nginx and PostgreSQL, which needs `make debian` once, see
+[part 5](#5-a-complete-debian). The start takes some seconds longer, and both go on while
+their VM moves.
+
+**Your own image on a host of the lab:** press **New VM**, choose a host under **Where**,
+and as the disk **A copy of an image file**. Give the full path of the image, and at least
+512 MB of memory. The lab gets a copy, and your image does not change.
+
 **The same at the terminal:**
 
 ```bash

@@ -3,21 +3,42 @@
 The lab, set up in the window.
 
   tests/labsetup.py         the form and its limits. Starts no lab.
+  tests/labsetup.py --apps  real apps, without root: with tests/fakelab.py in the
+                            place of the lab. The first form does this too.
   tests/labsetup.py --lab   starts real labs through the window's server. Only
                             tests/labsetup.sh calls this, because it answers
                             the question for the password.
 """
+import fcntl
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
+sys.dont_write_bytecode = True
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
+APPS = "--apps" in sys.argv
+if APPS and "--ready" not in sys.argv:
+    # /run/small: a disk that is nearly full. And instead of the password
+    # window, a program that waits until the "lab" is there. At the end, this is
+    # a normal user again, because root would be asked nothing.
+    os.execvp("unshare", ["unshare", "-rm", "sh", "-c", """
+mount -t tmpfs none /run && mkdir /run/small &&
+mount -t tmpfs none /sys/fs/cgroup &&
+mount -t tmpfs -o size=1500m none /run/small &&
+printf '#!/bin/sh\necho "$*" >/run/asked\n\
+while [ ! -S /run/vmm-lab/socket ]; do sleep 0.1; done\n' >/run/ask &&
+chmod 755 /run/ask && mount --bind /run/ask /usr/bin/pkexec &&
+exec unshare --map-user=%d --map-group=%d "$@"
+""" % (os.getuid(), os.getgid()), "sh", sys.executable, sys.argv[0], "--apps",
+        "--ready"])
 VMM = os.path.abspath(os.environ.get("VMM", "./vmostafa"))
 SHOTS = os.environ.get("SHOTS")
 SLOW = 6 if os.environ.get("LOOSE") else 1
@@ -101,7 +122,8 @@ WRONG += [("controller", v) for v in ("lab4", "lab0", "lab9", "switch", "", "all
                                       "../lab1")]
 WRONG += [("vms", v) for v in ("17", "-1", "1,1", "1,1,1,1", "1,,1", "", "16",
                                "1," * 40, "x")]
-WRONG += [("work", v) for v in ("", "gpu", "--check")]
+WRONG += [("work", v) for v in ("", "gpu", "--check", "nginx", "web,cache",
+                                "Web", "../web", "web systemd.mask=x")]
 WRONG += [("sick", v) for v in (
     "lab4:cpu:mild", "lab9:cpu:mild", "lab1", "lab1:", "lab1:cpu", "lab1:cpu:",
     "lab1:fire:mild", "lab1:cpu:0", "lab1:cpu:101", "lab1:cpu:nan",
@@ -193,6 +215,13 @@ def test_form(b):
               "the form opens with a plan that works", plan.inner_text() +
               error.inner_text())
 
+        kinds = page.locator("#l-work option").evaluate_all(
+            "all => all.map(o => o.value)")
+        odd = [k for k in kinds if "the work of" in b.ask(
+            "/api/lab", dict(GOOD, work=k))[1]["error"]]
+        check(len(kinds) == 10 and not odd, "every kind of work in the form "
+              "is known", (kinds, odd))
+
         def typed(where, value, text, field):
             page.locator(where).fill(value)
             return wait_for(lambda: text in error.inner_text() and
@@ -235,7 +264,8 @@ def test_form(b):
         picture("setup-own")
         page.locator("#l-for").focus()
         key("Enter")
-        wait_for(lambda: sent)
+        # The browser only reports what it sent while it is asked something.
+        wait_for(lambda: page.evaluate("1") and sent)
         check(ok and rows == 4 and fallen == "outside" and gone and sent == [dict(
             op="lab-up", hosts="3", cpus=cpus, mem="768M", controller="lab3",
             vms="1,1,0", work="mixed", sick="lab2:net-delay:medium", after="30",
@@ -272,7 +302,8 @@ def test_form(b):
         nothing = not sent and not page.locator("#sure").is_visible()
         page.locator("#lab-down").click()
         page.locator("#s-yes").click()
-        check(nothing and wait_for(lambda: sent == [dict(op="lab-down")]),
+        check(nothing and wait_for(lambda: page.evaluate("1") and sent ==
+                                   [dict(op="lab-down")]),
               "stopping the lab asks first", sent)
 
         page.set_viewport_size(dict(width=390, height=800))
@@ -286,6 +317,180 @@ def test_form(b):
         check(max(wide) <= 390, "the form fits on a phone", wide)
         check(not problems, "the browser reports no errors", problems)
         browser.close()
+
+
+# ---- Real apps, without a real lab -------------------------------------------
+
+KINDS = ("web", "database", "cache", "web-database")
+SERVICES = ("nginx", "postgresql@15-main", "redis-server")
+
+
+def test_app_limits():
+    """Another folder for the program, so that its image can be missing."""
+    own = work + "/own"
+    image = own + "/guest/out/debian.img"
+    os.makedirs(own + "/guest/out")
+    shutil.copy(VMM, own)
+    def plan(*more, e=dict(env, VMM_LAB_HOME=work + "/none/yet")):
+        r = subprocess.run([own + "/vmostafa", "lab", "setup", "--check",
+                            "--hosts", "2", "--mem", "1G", "--vms", "1",
+                            *more], env=e, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        return r.returncode, r.stdout
+    missing = [plan("--work", w) for w in (*KINDS, "apps")]
+    check(all(c == 4 and "make debian" in t for c, t in missing) and
+          plan("--work", "disk")[0] == 0,
+          "without the image, it says what to do. Other work needs none",
+          missing)
+    with open(image, "wb") as f:
+        f.write(b"x" * (100 << 20))
+    code, text = plan("--work", "web")
+    check(code == 0 and "copy of Debian" in text and "1.2 GB" in text,
+          "the plan says how much space the copies need", text)
+    with open(image, "rb") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        code, text = plan("--work", "web")
+    check(code == 4 and "is using this image" in text,
+          "an image that a VM uses is refused", text)
+    code, text = plan("--work", "web",
+                      e=dict(env, VMM_LAB_HOME="/run/small/lab"))
+    check(code == 4 and "the disks of 2 VMs need 1.2 GB" in text,
+          "too little disk space is refused", text)
+    code, text = plan("--work", "web", "--vms", "2")
+    check(code == 4 and "2 VMs on lab1 need 1 GB" in text,
+          "too little memory on a host is refused", text)
+    total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >> 20
+    each = min(total // 8, 2300)
+    code, text = plan("--work", "web", "--hosts", "8", "--mem", f"{each}M",
+                      "--vms", str((each - 128) // 512))
+    if code:
+        check("are free now" in text or "more than" in text,
+              "too little free memory is refused", text)
+    else:
+        print("INFO  this computer has too much memory for one test")
+    shutil.rmtree(own)
+
+
+def inside(host, name, command, seconds=20):
+    """What a command prints in a VM"""
+    c = subprocess.Popen([VMM, "--host", host, "console", name], env=env,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT)
+    os.set_blocking(c.stdout.fileno(), False)
+    # A console repeats what was there before, so each mark is a new one.
+    mark = str(time.monotonic_ns())
+    c.stdin.write(f"\necho be''gin{mark}; {command}; echo en''d{mark}\n"
+                  .encode())
+    c.stdin.flush()
+    text, end = b"", time.time() + seconds
+    while b"end" + mark.encode() not in text and time.time() < end:
+        text += c.stdout.read() or b""
+        time.sleep(0.05)
+    c.stdin.close()
+    c.wait(10)
+    text = re.sub(r"\x1b\[\?2004[hl]|\r", "", text.decode(errors="replace"))
+    return text.split("begin" + mark)[-1].split("end" + mark)[0].strip()
+
+
+CHANGES = ("cd /; su postgres -c \"psql -d demo -qAtc 'select count(*) from "
+           "pgbench_history'\"")
+
+
+def leftovers(at):
+    """What belongs to a setup, in the folder of the lab"""
+    found = [f for f in os.listdir(at) if f.startswith("demo") and f != "demo"]
+    for host in ("lab1", "lab2", "lab3"):
+        if os.path.isdir(f"{at}/{host}"):
+            found += [f"{host}/{f}" for f in os.listdir(f"{at}/{host}")
+                      if f.startswith("demo-")]
+    return sorted(found)
+
+
+def start_fake(folder, *options, kill_at=None):
+    """lab setup, with a lab that is none"""
+    from fakelab import FakeLab
+    for f in ("/run/asked", "/run/vmm-lab/socket"):
+        if os.path.exists(f):
+            os.unlink(f)
+    with open(work + "/output", "w+") as out:
+        p = subprocess.Popen([VMM, "lab", "setup", "--hosts", "2", *options],
+                             env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT)
+        wait_for(lambda: os.path.exists("/run/asked") or
+                 p.poll() is not None)
+        lab = FakeLab(folder, VMM)
+        if kill_at:
+            wait_for(kill_at)
+            p.kill()
+        code = p.wait(280)
+        out.seek(0)
+        return lab, code, out.read().split("\r")[-1].strip()
+
+
+def test_apps():
+    debian = os.path.abspath("guest/out/debian.img")
+    if not os.path.exists(debian) or not os.path.exists("/usr/bin/pkexec"):
+        print("INFO  no guest/out/debian.img, so no app was started")
+        return
+    at = env["VMM_LAB_HOME"] = work + "/lab"
+    os.makedirs(at)
+    with open(at + "/demo-2.img", "w") as f:     # not from a setup
+        f.write("mine")
+    before = os.stat(debian)
+    start = time.time()
+    lab, code, text = start_fake(at, "--work", "apps", "--vms", "2")
+    check(code == 0 and "4 VMs" in text, "4 VMs with 4 kinds of work start, "
+          f"and their apps answer after {time.time() - start:.0f} s", text)
+    where, seen = {}, {}
+    for host in ("lab1", "lab2"):
+        for name in sorted(f for f in os.listdir(f"{at}/{host}")
+                           if f.startswith("demo-")):
+            with open(f"{at}/{host}/{name}/config.json") as f:
+                command = json.load(f)["command"]
+            kind = command.split("vmm.app=")[1].split()[0]
+            where[kind] = host, name
+            seen[kind] = inside(host, name, "systemctl is-active " +
+                                " ".join(SERVICES)).split("\n")
+    a, i = "active", "inactive"
+    check(seen == {"web": [a, i, i], "database": [i, a, i],
+                   "cache": [i, i, a], "web-database": [a, a, i]},
+          "in each of them, only the chosen apps run", (where, seen))
+    numbers = lambda: {k: [int(x) for x in inside(
+        *where[k], "awk '$3==\"vda\"{print $4; print $8}' /proc/diskstats"
+        ).split()] for k in where}
+    changes = lambda: int(inside(*where["web-database"], CHANGES))
+    first, one = numbers(), changes()
+    time.sleep(5)
+    last, two = numbers(), changes()
+    more = {k: [b - a for a, b in zip(first[k], last[k])] for k in first}
+    check(more["web"][0] > 20 and more["web-database"][0] > 20 and
+          all(more[k][1] >= 3 for k in
+              ("database", "cache", "web-database")) and two - one > 40,
+          "all of them use their disk all the time", (more, one, two))
+    vmm("--host", "lab2", "run", "--name", "demo-mine", "--no-net", "--mem",
+        "64M")
+    status = os.stat(debian)
+    code = vmm("lab", "down", "--demo")
+    check(code.returncode == 0 and leftovers(at) == [
+        "demo-2.img", "lab2/demo-mine"] and not lab.disks and
+        os.path.getsize(at + "/demo-2.img") == 4,
+        "their VMs and disks are deleted, and nothing else",
+        (code.stdout, leftovers(at), lab.disks))
+    check((before.st_mtime_ns, before.st_size) ==
+          (status.st_mtime_ns, status.st_size), "the image has not changed")
+
+    # It is killed in the middle. What is there is still known.
+    os.unlink(at + "/demo-2.img")
+    lab, code, text = start_fake(
+        at, "--work", "web", "--vms", "2", kill_at=lambda: os.path.exists(
+            at + "/lab1/demo-1/config.json"))
+    some = leftovers(at)
+    code = vmm("lab", "down", "--demo")
+    check("demo-1.img" in some and code.returncode == 0 and
+          leftovers(at) == ["lab2/demo-mine"] and not lab.disks,
+          "after a setup that was killed, everything can be deleted too",
+          (some, code.stdout, leftovers(at)))
+    vmm("lab", "down", "--force")
 
 
 # ---- Real labs ---------------------------------------------------------------
@@ -385,6 +590,136 @@ def test_lab(b):
     del env["NO_PASSWORD"]
 
 
+class Visitor:
+    """Somebody who loads the page of a VM twice per second"""
+    def __init__(self, address):
+        self.seen, self.going = [], True
+        self.url = f"http://{address}/demo.html"
+        self.thread = threading.Thread(target=self.visit, daemon=True)
+        self.thread.start()
+
+    def visit(self):
+        while self.going:
+            start = time.time()
+            r = vmm("lab", "exec", "switch", "curl", "-s", "-m", "3", "-o",
+                    "/dev/null", "-w", "%{http_code} %{time_total}", self.url)
+            words = r.stdout.split()
+            self.seen.append((start, words[:1] == ["200"],
+                              float(words[1]) if len(words) == 2 else 9))
+            time.sleep(0.5)
+
+    def end(self):
+        self.going = False
+        self.thread.join(10)
+
+    def worst(self, start, end):
+        return max((t for at, _, t in self.seen if start <= at < end),
+                   default=-1)
+
+
+def apps_lab(b, **more):
+    start = time.time()
+    code, text = b.order(seconds=280, **dict(
+        GOOD, op="lab-up", cpus="2", mem="2G", **dict(
+            dict(sick="lab1:disk-delay:severe", after="20"), **more)))
+    wait_for(lambda: b.state()["kind"] == "lab" and b.state().get("cluster"),
+             30)
+    return code, text, time.time() - start
+
+
+def test_real_apps(b):
+    """Web and database in one VM. The disk of lab1 gets slow."""
+    code, text, took = apps_lab(b, work="web-database", vms="1,1,1")
+    names = where(b.state())
+    check(code == 200 and len(names) == 3, f"3 VMs with Nginx and PostgreSQL "
+          f"are ready after {took:.0f} s", (code, text))
+    if code != 200:
+        b.order(op="lab-down")
+        return
+    name = next(n for n, (h, _) in names.items() if h == "lab1")
+    address = re.search(r'"address": "([0-9.]+)', vmm(
+        "--host", "lab1", "show", name, "--json").stdout).group(1)
+    visitor = Visitor(address)
+    sql = CHANGES.replace("count(*) from pgbench_history",
+                          "pg_postmaster_start_time()")
+    began, before = inside("lab1", name, sql), inside("lab1", name, CHANGES)
+    times = {}
+
+    def look():
+        s, now = b.state(), time.time()
+        hosts = s.get("cluster", {}).get("list", {})
+        health = next((hosts.get(k + "_health", "") for k, v in hosts.items()
+                       if v == "lab1" and re.fullmatch(r"host\d", k)), "")
+        if "disk-delay 80 ms" in s["lab"] and "in " not in s["lab"].split(
+                "lab1 ")[1].split("\n")[0]:
+            times.setdefault("slow", now)
+        if health == "sick":
+            times.setdefault("sick", now)
+        # While it moves, both hosts know it, but it still runs on lab1.
+        here = [h for h, vms in s["places"].items() for v in vms
+                if v["name"] == name and v["state"] == "running"]
+        if here and "lab1" not in here:
+            times.setdefault("moved", now)
+        return "moved" in times
+    left = wait_for(look, 120)
+    s = b.state()
+    check(left and "sick" in times, "lab1 is called sick, and the VM moves",
+          (times, s["lab"], s["cluster"]))
+    if left:
+        now = where(b.state())[name][0]
+        time.sleep(5)
+        middle = inside(now, name, CHANGES)
+        time.sleep(5)
+        after = inside(now, name, CHANGES)
+        same = inside(now, name, sql)
+        visitor.end()
+        slow, moved = times["slow"], times["moved"]
+        good = [ok for at, ok, _ in visitor.seen if at > moved + 1]
+        check(len(good) > 5 and all(good), f"on {now}, Nginx answers "
+              f"({len(good)} of {len(good)} times)", visitor.seen)
+        check(same == began and int(after) - int(middle) > 50 and
+              int(middle) > int(before), "PostgreSQL goes on, without a "
+              f"restart ({before}, {middle}, {after} changes)",
+              (began, same))
+        bad = sum(not ok for _, ok, _ in visitor.seen)
+        print(f"INFO  after the disk of lab1 got slow: sick "
+              f"{times['sick'] - slow:.1f} s, on {now} {moved - slow:.1f} s")
+        print("INFO  the slowest page: healthy "
+              f"{visitor.worst(0, slow) * 1000:.0f} ms, sick "
+              f"{visitor.worst(slow, moved) * 1000:.0f} ms, after the move "
+              f"{visitor.worst(moved + 1, 1e12) * 1000:.0f} ms. "
+              f"Without an answer: {bad} of {len(visitor.seen)}")
+        for line in vmm("--host", "lab1", "watch", "--once").stdout.split(
+                "\n")[-12:]:
+            print("      " + line)
+    visitor.end()
+    code, text = b.order(op="lab-down")
+    check(code == 200 and leftovers(home) == [], "nothing of them is left",
+          (text, leftovers(home)))
+
+
+def test_app_faults(b):
+    """What real apps feel. The warnings of the form depend on it."""
+    for fault in ("disk-stall", "net-delay", "packet-loss", "cpu", "memory"):
+        code, text, _ = apps_lab(b, work="apps", vms="2,1,1", after="15",
+                                 sick=f"lab1:{fault}:severe")
+        on = {n for n, (h, _) in where(b.state()).items() if h == "lab1"}
+        start = time.time()
+        gone = lambda: any(where(b.state()).get(n, ("lab1",))[0] != "lab1"
+                           for n in on)
+        left = code == 200 and wait_for(gone, 60)
+        text = (f"{fault}: a VM with a real app left lab1 after "
+                f"{time.time() - start - 15:.0f} s of sickness")
+        if fault in ("cpu", "memory"):       # the form warns about these
+            print("INFO  " + (text if left else
+                              f"{fault}: no VM with a real app left lab1"))
+        else:
+            check(left, text, (b.state()["lab"], b.state().get("cluster")))
+        code, text = b.order(op="lab-down")
+        if code != 200 or leftovers(home):
+            check(False, "stopping the lab", (text, leftovers(home)))
+
+
 def test_faults(b):
     """Each sickness that the form offers must really drive a VM away."""
     swap = next(int(l.split()[1]) for l in open("/proc/meminfo")
@@ -426,16 +761,29 @@ try:
         with open(home + "/controller/limits.json", "w") as f:
             f.write('{"stay_s": 1, "settle_s": 10, "wait_pm": 600, '
                     '"net_us": 6000, "disk_us": 20000, "stall_us": 700000}')
-    if REAL:
-        test_faults(board)
-        test_lab(board)
+    if APPS:
+        test_app_limits()
+        test_apps()
+    elif REAL:
+        test_real_apps(board)
+        if os.environ.get("ONLY") != "apps":
+            test_app_faults(board)
+            test_faults(board)
+            test_lab(board)
     else:
         test_limits(board)
         test_form(board)
 finally:
+    if APPS and os.path.exists(work + "/lab"):     # after an error
+        for h in ("lab1", "lab2"):
+            for n in os.listdir(f"{work}/lab/{h}"):
+                vmm("--host", h, "stop", n, "--force")
     board.process.send_signal(signal.SIGTERM)
     board.process.wait(10)
     shutil.rmtree(work)
+if not REAL and not APPS and subprocess.run([sys.executable, sys.argv[0],
+                                             "--apps"]).returncode:
+    failed = 1
 if not failed:
     print("All tests of the lab setup passed.")
 sys.exit(failed)

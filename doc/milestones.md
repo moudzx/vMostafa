@@ -2261,7 +2261,7 @@ Without a lab, it shows the VMs of this computer. With one, it also shows the ho
 
 | Where | What |
 |---|---|
-| New VM | Name, memory, CPU limit, network, and a disk: none, a new one, or an image that exists |
+| New VM | Name, memory, CPU limit, network, and a disk: none, a new one, or an image that exists. For a host of the lab, also a copy of an image file (after v1.1). |
 | Name of a VM | All about it. Pause, continue, stop, turn off by force, delete, change the CPU limit, save a snapshot, move it |
 | Console | The text console, with colours and programs such as `vi`. Ctrl-A, then D leaves it, as at the terminal. |
 | Snapshots | Continue one as a new VM, or delete it |
@@ -2292,7 +2292,7 @@ It notices by itself when a lab starts or stops. The commands stay, and
 | Hosts | 1 to 8 |
 | Processors and memory of each host | As much as this computer has |
 | Where the controller runs | Outside all hosts, where no fault reaches it, or on one of them |
-| What the VMs do | Disk and network, processor, memory, a mixture, or nothing |
+| What the VMs do | Disk and network, processor, memory, a mixture, or nothing. Or real apps (after v1.1). |
 | For each host | How many VMs it has, whether it gets sick, of what, and how much |
 | When it gets sick, and for how long | 0 to 3600 seconds, and 5 seconds to a day, or until you heal it |
 | When a host is sick | Do nothing, give advice, or move its VMs |
@@ -2333,6 +2333,25 @@ the terminal can never disagree.
 **A controller on a host** suffers with it: its reports and orders become slow. If
 that host is really gone, nobody moves VMs until it is back. VMs themselves go on.
 
+### Real apps in the lab
+
+After v1.1, the VMs of the form can run Nginx, PostgreSQL, Redis, Nginx with PostgreSQL, or
+a different one of these four each.
+
+- **No new image.** Each VM starts from its own copy of `guest/out/debian.img`, which has all
+  of them. `systemd.mask=` on the command line of the kernel keeps the others from starting.
+- **The work is in the VM, too.** A small script, on a disk that all VMs share read-only,
+  prepares the apps and then uses them a few times per second with `ab`, `pgbench` and
+  `redis-benchmark`. So it moves together with the app. A VM needs 3 to 7% of a processor.
+- **All of them use the disk**, or a slow disk would hurt nobody. PostgreSQL writes every
+  change, and Redis saves every second. Nginx reads its page from the disk each time.
+- **The lab is ready** when each VM has said on its console that its apps answer.
+- **Copies** are made into a file without a name. It gets its name when it is complete, so a
+  copy that was stopped or killed leaves nothing behind. While it is copied, no VM can write
+  to the original.
+- All copies are in the list `demo.disks`, in the folder of the lab. Only what is there is
+  deleted.
+
 ### How it works
 
 `vmostafa-gui` is a small program. It starts `vmostafa dashboard` on a free port, reads
@@ -2362,7 +2381,7 @@ HTML from text. New:
 |---|---|
 | The page sends a wrong order | There is a fixed list of orders. Names have letters, digits, `-` and `_` only, and never begin with `-`. |
 | It wants to run something else | No shell is involved. Texts from the page are single words of a command. |
-| It wants to read or change files | Snapshots have names, not paths, and a folder of their own. A disk needs a full path to a normal file that ends in `.img`. |
+| It wants to read or change files | Snapshots have names, not paths, and a folder of their own. A disk needs a full path to a normal file that ends in `.img`. For a copy, a link must not lead to another kind of file. |
 | A VM writes something evil to its console | It becomes text in boxes. Its colours come from a fixed list. |
 | It wants to become root | Only `vmostafa lab up` and `vmostafa network up` and `down` need root rights, and the page cannot choose anything but the numbers of the lab. Each time, the desktop asks for the password. |
 | Somebody clicks too fast | Stopping the lab, deleting and turning off by force ask first, and "Cancel" is selected |
@@ -2387,10 +2406,12 @@ They need no root rights. If a lab is running and empty, they use it too.
 
 | Part | What it checks |
 |---|---|
-| `tests/gui.py` | 53 hostile orders. The life of a real VM, from creating it to deleting its disk. A cluster of two hosts on this computer. The checkbox for the network, in a network of its own and with a program in the place of the password window. |
-| `tests/gui.py --lab` | The same with hosts of the lab, and moves, progress, making a host sick and healing it |
+| `tests/gui.py` | 61 hostile orders. The life of a real VM, from creating it to deleting its disk. A cluster of two hosts on this computer. The checkbox for the network, in a network of its own and with a program in the place of the password window. |
+| `tests/gui.py --image` | A copy of an image for the lab: 23 wrong images and disks, copies that are stopped, killed or fail, and a Debian that starts from its copy. `tests/fakelab.py` takes the place of the lab, so it needs no root. |
+| `tests/gui.py --lab` | The same with hosts of the lab, and moves, progress, making a host sick and healing it. A copy of Debian starts there and moves. |
+| `tests/labsetup.py --apps` | Real apps, also with `tests/fakelab.py`: what does not fit is refused, only the chosen apps run, and only what the form has made is deleted |
 | Both, with Playwright and Chrome | A real browser does it with the keyboard, and all dialogs have to fit on a phone |
-| `bash tests/labsetup.sh` | The form: 72 impossible plans, 10 warnings, and a real browser. Then real labs, with a program in the place of the password window. It asks for your password once. |
+| `bash tests/labsetup.sh` | The form: 77 impossible plans, 10 warnings, and a real browser. Then real labs, also with real apps, with a program in the place of the password window. It asks for your password once. |
 | `vmostafa-gui --check` | The window loads the page, and leaves nothing behind |
 
 #### Results
@@ -2406,16 +2427,45 @@ On the laptop (13th Gen Intel Core i7-13620H), 28 December 2026:
   [final report](final-report.md).
 - With a network delay of 50 ms on `lab2`, the page got its answer in 0.03 s.
 
+#### Results of the real apps
+
+On the same laptop, 1 January 2027. Three hosts, each with one VM with Nginx and PostgreSQL,
+and a disk delay of 80 ms on `lab1`, in mode `auto`:
+
+| Step | Result |
+|---|---|
+| All apps answer | 12 s after the start |
+| `lab1` is called sick | 5.1 s after its disk got slow |
+| The VM runs on `lab2` | 8.4 s after its disk got slow |
+| Nginx, asked twice per second from outside | answered 70 of 70 times, also during the move. The slowest answer took 0.26 s. |
+| PostgreSQL | went on without a restart, and saved 100 more changes in 5 s on `lab2` |
+
+- The same VMs leave a host with `disk-stall` after 8 s, with `net-delay` after 6 s, and with
+  `packet-loss` after 12 s. With `cpu` and `memory`, nobody left: these apps need too little
+  of both. The form warns about that.
+- A copy of `debian.img` (625 MB) took 1.1 s.
+
 ### Problems found
 
 | Problem | Solution |
 |---|---|
+| Nginx did not read a page of 16 KB from the disk, although it was told to | It only does that for files larger than its buffer. The page has 64 KB now. |
+| After a lab, `tests/gui.py` started itself again and again | It forgot its own option on the way |
 | In the console, Escape and the next key arrived together. `vi` took them for one special key. | Escape travels alone, with a short pause after it |
 | "New VM" showed fields that did not belong there | `display` in the style had won against `hidden` |
 | Closing the console left a question behind, and the browser reported an error | The page ends its question first |
 
 ### Limits
 
+- **The memory fault with the work "Memory" often moves nobody** when each host has only one
+  processor. In 7 tries on 1 January 2027, one VM left. Three of them used
+  the version before the real apps, so these are not the reason. `lab1` is
+  called sick, but the controller finds no host with enough room, although the others have
+  1.5 GB of 2 GB free. Probably the VM needs so much processor time while Linux takes its
+  memory that no other host could keep 20% of its processor free. This was not proven.
+  So `tests/labsetup.sh` can fail there.
+- **Not tested:** apps that never answer. The time limit of 4 minutes for them was never
+  reached.
 - **Not tested:** the window on Wayland, a cluster of several real computers, and
   VMs with a network outside of the lab, because that needs `sudo`. The tests with
   the keyboard ran in Chrome, not in the window itself.
